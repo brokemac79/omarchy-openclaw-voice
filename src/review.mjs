@@ -124,7 +124,9 @@ export class Review {
     await this.speaking?.catch(() => {});
     await this.editing?.catch(() => {});
   }
-  start(channel, local = false, typed = false, offline = false) {
+  start(channel, local = false, typed = false, offline = false, action = null) {
+    if (action && (!channel || !this.missions || !action.token ||
+        (action.speak ? !this.playback || !this.missions.answer(action.token) : !typed))) return false;
     if ((typed && !channel) || (offline && (!this.infer || !local || typed))) return false;
     if (local && (!channel || !this.playback)) return false;
     if (this.busy || !this.allowed()) return false;
@@ -134,7 +136,7 @@ export class Review {
     const discard = () => controller.abort();
     channel?.setTimeout(310000);
     channel?.once('close', discard);
-    this.pending = this.run(controller.signal, channel, local, typed, offline).finally(() => {
+    this.pending = this.run(controller.signal, channel, local, typed, offline, action).finally(() => {
       this.reply?.cancel();
       this.reply = this.speaking = null;
       channel?.off('close', discard);
@@ -146,7 +148,7 @@ export class Review {
     this.render();
     return true;
   }
-  async run(signal, channel, local, typed, offline) {
+  async run(signal, channel, local, typed, offline, action) {
     let sent = false, mission;
     const check = () => {
       signal.throwIfAborted();
@@ -154,10 +156,26 @@ export class Review {
       if (offline) return "offline";
       const target = this.destinations.selected();
       if (!target?.binding || !target.sessionId) throw Error('Unknown physical destination');
-      return JSON.stringify([target.binding, target.sessionId, target.agent, target.label, target.target]);
+      const pin = JSON.stringify([target.binding, target.sessionId, target.agent, target.label, target.target]);
+      if (action && !action.speak && !this.missions.matches(action.token, pin)) throw Error('Original chat unavailable');
+      return pin;
     };
     try {
       const pinned = check(), target = offline ? null : this.destinations.selected();
+      if (action?.speak) {
+        const device = await this.audio.forPlayback();
+        check();
+        const clean = speechText(this.missions.answer(action.token));
+        if (!clean || clean === 'NO_REPLY' || channel.destroyed) throw Error('No spoken text');
+        const text = clean.length > 600 ? clean.slice(0, 550).replace(/\s+\S*$/, '') + '. More in the panel.' : clean;
+        this.phase = 'speaking';
+        this.render();
+        channel.write(JSON.stringify({ phase: 'speaking', destination: 'This device' }) + '\n');
+        this.speaking = this.playback(text, device, signal);
+        await this.speaking;
+        this.phase = 'spoken';
+        return;
+      }
       const { inputDevice, outputDevice } = typed && !local ? {} : await this.audio.forVoice(!local);
       if (local && !outputDevice) throw Error('Output unavailable');
       if (check() !== pinned) throw Error('Destination changed');
@@ -190,7 +208,7 @@ export class Review {
       if (check() !== pinned) throw Error('Destination changed');
       const idempotencyKey = randomUUID();
       if (local) this.reply = replyFor(idempotencyKey, target.binding.sessionKey, target.sessionId, signal);
-      mission = this.missions?.begin({ sessionKey: target.binding.sessionKey, sessionId: target.sessionId, runId: idempotencyKey });
+      mission = this.missions?.begin({ request: message, pin: pinned, sessionKey: target.binding.sessionKey, sessionId: target.sessionId, runId: idempotencyKey });
       sent = true;
       const result = await this.rpc('chat.send', { sessionKey: target.binding.sessionKey,
         expectedSessionId: target.sessionId, idempotencyKey, message, deliver: false });

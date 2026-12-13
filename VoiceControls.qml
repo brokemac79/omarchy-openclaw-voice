@@ -39,6 +39,98 @@ PanelWindow {
   readonly property bool offlineMode: route === "offline-assistant"
   readonly property bool typedMode: route === "typed-inline"
   readonly property var missions: current && !voiceState.presentation ? voiceState.review?.missions || [] : []
+  property var cards: []
+  property string expanded: ""
+  property string missionToken: ""
+  property string missionNote: ""
+  property double tick: Date.now()
+  property double loadedAt: 0
+  readonly property string missionKey: visible && !setupOpen && !drafting && missions.length && reviewPath
+    ? JSON.stringify(missions) : ""
+  onMissionKeyChanged: {
+    if (!missionKey) {
+      cards = []; expanded = ""; missionNote = ""
+      missionSocket.connected = false
+      reloadCards.stop()
+    } else reloadCards.restart()
+  }
+  Timer {
+    id: reloadCards; interval: 60
+    onTriggered: if (root.missionKey) root.cardRequest("mission-list", root.expanded)
+  }
+  Timer {
+    running: !!root.missionKey && root.cards.some(c => ["sending","waiting"].includes(c.phase))
+    interval: 1000; repeat: true
+    onTriggered: root.tick = Date.now()
+  }
+  function elapsed(card) {
+    const active = ["sending","waiting"].includes(card.phase)
+    const secs = card.elapsed + (active ? Math.max(0,Math.floor((tick-loadedAt)/1000)) : 0)
+    return (secs >= 60 ? Math.floor(secs/60) + "m " : "") + (secs%60) + "s"
+  }
+  function cardRequest(command, token) {
+    if (!missionKey) return
+    if (missionSocket.connected || missionSocket.pending) {
+      if (command === "mission-list") reloadCards.restart()
+      return
+    }
+    missionNote = ""
+    missionSocket.payload = {command:command,missionToken:token}
+    missionSocket.pending = true
+    missionSocket.connected = true
+  }
+  Socket {
+    id: missionSocket
+    property var payload: ({})
+    property bool pending: false
+    path: root.reviewPath
+    onConnectionStateChanged: {
+      if (connected && pending && root.missionKey) {
+        write(JSON.stringify(payload)+"\n"); flush()
+      } else if (!connected) pending = false
+    }
+    parser: SplitParser {
+      onRead: line => {
+        if (!root.missionKey || !missionSocket.pending) return
+        try {
+          const msg = JSON.parse(line)
+          if (!msg.ok || !Array.isArray(msg.cards)) throw Error()
+          root.loadedAt = Date.now()
+          root.tick = root.loadedAt
+          root.cards = msg.cards
+        } catch (_) { root.missionNote = "Mission unavailable. Reopen the panel." }
+        missionSocket.pending = false
+        missionSocket.connected = false
+      }
+    }
+  }
+  Timer {
+    running: missionSocket.pending; interval: 4000
+    onTriggered: {
+      missionSocket.pending = false
+      missionSocket.connected = false
+      if (root.missionKey) root.missionNote = "Mission unavailable. Reopen the panel."
+    }
+  }
+  function missionAction(action, card) {
+    if (!missionKey || !card || missionSocket.pending) return
+    if (action === "read") {
+      expanded = expanded === card.token ? "" : card.token
+      cardRequest("mission-list", expanded)
+    } else if (action === "dismiss") {
+      expanded = ""
+      cardRequest("mission-dismiss", card.token)
+    } else if (canActivate && !busy && ["speak","follow"].includes(action)) {
+      missionToken = card.token
+      if (action === "follow") prefill = "Following up on “" + card.title + "”: "
+      route = "mission-" + action
+      localMode = action === "speak"
+      draftNote = ""
+      viewport.contentY = 0
+      draftPhase = "connecting"
+      draftSocket.connected = true
+    }
+  }
   function addContext(kind) {
     if (draftPhase !== "editing" || capture.running || !["selection","window","region"].includes(kind)) return
     contextNote = "Reading locally…"
@@ -81,6 +173,7 @@ PanelWindow {
   property string draftNote: ""
   readonly property bool drafting: draftPhase !== ""
   function discard() {
+    missionToken = ""
     prefill = ""
     capturePending = false
     capture.running = false
@@ -104,6 +197,7 @@ PanelWindow {
     }
   }
   readonly property bool validText: !capturePending && !!editor.item && editor.item.text.trim().length > 0 && editor.item.text.length <= 4000
+    && (route !== "mission-follow" || editor.item.text.trim() !== prefill.trim())
   onVisibleChanged: { if (visible) viewport.contentY = 0; else { search.text = ""; discard() } }
   onCurrentChanged: if (!current) discard()
   onVoiceStateChanged: if (voiceState.presentation) discard()
@@ -115,7 +209,7 @@ PanelWindow {
     id: draftSocket
     path: root.reviewPath
     onConnectionStateChanged: {
-      if (connected && root.draftPhase === "connecting") root.transmit({command:root.route})
+      if (connected && root.draftPhase === "connecting") root.transmit(root.missionToken ? {command:root.route,missionToken:root.missionToken} : {command:root.route})
       else if (!connected && root.drafting) {
         root.draftNote = root.draftPhase === "sending" ? "Check chat before retrying" : "Draft closed"
         root.discard()
@@ -126,7 +220,7 @@ PanelWindow {
         if (!root.drafting) return
         try {
           const msg = JSON.parse(line)
-          if (msg.destination && ["ready","editing"].includes(msg.phase)) {
+          if (msg.destination && ["ready","editing","speaking"].includes(msg.phase)) {
             root.draftTarget = msg.destination
             root.decoderName = msg.model === "offline_lite" ? "Superwhisper Offline Lite" : "Voxtype Whisper"
           }
@@ -134,11 +228,11 @@ PanelWindow {
             root.draftPhase = msg.phase
             if (msg.phase === "editing") {
               editor.item.text = root.prefill || msg.text
-              editor.item.cursorPosition = 0
+              editor.item.cursorPosition = root.route === "mission-follow" ? editor.item.length : 0
               editor.item.forceActiveFocus()
             }
           } else {
-            root.draftNote = !msg.ok ? "Draft unavailable" : ({accepted:"Accepted · see Missions",unknown:"Check chat before retrying",failed:"Request unavailable",noReply:"No spoken reply · check chat"})[msg.outcome] || ""
+            root.draftNote = root.missionToken && (!msg.ok || msg.outcome === "failed") ? (root.localMode ? "Reply playback unavailable" : "Select the original chat to follow up") : !msg.ok ? "Draft unavailable" : ({accepted:"Accepted · see Missions",unknown:"Check chat before retrying",failed:"Request unavailable",noReply:"No spoken reply · check chat"})[msg.outcome] || ""
             root.discard()
           }
         } catch (_) { root.discard() }
@@ -214,7 +308,7 @@ PanelWindow {
         Column {
           visible: root.drafting
           width: parent.width; spacing: 10
-          Text { text: root.typedMode ? "Ask OpenClaw" : root.offlineMode ? "Local model" : root.localMode ? "Local Voice Assistant" : "Dictate & Review"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
+          Text { text: root.missionToken ? (root.localMode ? "Mission playback" : "Follow up · same chat") : root.typedMode ? "Ask OpenClaw" : root.offlineMode ? "Local model" : root.localMode ? "Local Voice Assistant" : "Dictate & Review"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
           Text {
             width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
             text: "To: " + root.draftTarget
@@ -224,13 +318,13 @@ PanelWindow {
             width: parent.width; wrapMode: Text.Wrap
             text: ({connecting:"Preparing…",ready:root.decoderName + " · Microphone off",starting:"Starting…",
               recording:"Recording locally · 30 seconds max", finishing:"Finishing…", processing:"Microphone off · Transcribing…",
-              editing:root.validText ? "Edit before sending" : "Enter 1–4000 characters",sending:"Checking destination…",waiting:root.offlineMode ? "Thinking locally…" : "Sent · Waiting for reply…",speaking:"Reading reply aloud…"})[root.draftPhase] || ""
+              editing:root.route === "mission-follow" && !root.validText ? "Add your follow-up question" : root.validText ? "Edit before sending" : "Enter 1–4000 characters",sending:"Checking destination…",waiting:root.offlineMode ? "Thinking locally…" : "Sent · Waiting for reply…",speaking:"Reading reply aloud…"})[root.draftPhase] || ""
             color: Commons.Color.notifications.text; font.pixelSize: 13
           }
           Text {
             visible: root.localMode
             width: parent.width; wrapMode: Text.Wrap
-            text: root.offlineMode ? "Local inference only. No tools. Reply plays aloud." : "Only text goes to OpenClaw. The reply plays aloud on this device."
+            text: root.missionToken ? "Local playback only · no new message" : root.offlineMode ? "Local inference only. No tools. Reply plays aloud." : "Only text goes to OpenClaw. The reply plays aloud on this device."
             color: Commons.Color.notifications.text; font.pixelSize: 12
           }
           Flickable {
@@ -273,7 +367,7 @@ PanelWindow {
           Row {
             spacing: 10
             Repeater {
-              model: ["primary", "discard"]
+              model: root.route === "mission-speak" ? ["discard"] : ["primary", "discard"]
               delegate: Rectangle {
                 required property string modelData
                 readonly property bool primary: modelData === "primary"
@@ -329,7 +423,7 @@ PanelWindow {
         Column {
           visible: !root.drafting && !wizard.visible
           width: parent.width; spacing: 10
-          Text { visible: text !== ""; text: root.draftNote; color: Commons.Color.notifications.text }
+          Text { width: parent.width; wrapMode: Text.Wrap; visible: text !== ""; text: root.draftNote; color: Commons.Color.notifications.text }
         Row {
           spacing: 8
           Text {
@@ -365,6 +459,11 @@ PanelWindow {
           Accessible.role: Accessible.Button; Accessible.name: "Local Voice Assistant"
           Accessible.onPressAction: root.invoke("local-assistant")
           MouseArea { anchors.fill: parent; onClicked: root.invoke("local-assistant") }
+        }
+        VoiceButton {
+          visible: root.missions.length > 0
+          width: parent.width; label: "Missions  ·  " + root.missions.length
+          onPressed: viewport.contentY = Math.min(missionList.mapToItem(content,0,0).y, Math.max(0,viewport.contentHeight-viewport.height))
         }
         VoiceButton {
           width: parent.width; label: "Ask OpenClaw · type or share context"
@@ -403,18 +502,73 @@ PanelWindow {
           }
         }
         Column {
-          width: parent.width; spacing: 6; visible: root.missions.length > 0
+          id: missionList
+          width: parent.width; spacing: 8; visible: root.missions.length > 0
           Text {
-            text: "Missions · chat status, not task completion"
+            text: "Missions · replies, not proof of completion"
             color: Commons.Color.notifications.text; font.pixelSize: 13; font.bold: true
           }
+          Text {
+            visible: text !== ""; width: parent.width; wrapMode: Text.Wrap
+            text: root.missionNote || (!root.canActivate ? "End voice or Standby to speak or follow up." : "")
+            color: Commons.Color.notifications.text; font.pixelSize: 12
+          }
           Repeater {
-            model: root.missions
-            delegate: Text {
+            model: root.cards
+            delegate: Rectangle {
+              id: cardBox
               required property var modelData
-              width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
-              text: "#" + modelData.id + "   " + modelData.text
-              color: Commons.Color.notifications.text; font.pixelSize: 13
+              readonly property bool replied: modelData.phase === "reply"
+              readonly property bool open: root.expanded === modelData.token
+              width: missionList.width; height: details.implicitHeight + 20
+              color: Commons.Color.notifications.background; radius: 9
+              border.color: Commons.Color.notifications.border
+              Column {
+                id: details
+                x: 10; y: 10; width: parent.width - 20; spacing: 7
+                Text {
+                  width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                  text: "#" + cardBox.modelData.id + "   " + cardBox.modelData.title
+                  color: Commons.Color.notifications.text; font.pixelSize: 14; font.bold: true
+                }
+                Text {
+                  width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                  text: cardBox.modelData.text + " · " + root.elapsed(cardBox.modelData)
+                  color: Commons.Color.notifications.text; font.pixelSize: 12
+                }
+                Row {
+                  spacing: 6; visible: cardBox.replied
+                  VoiceButton {
+                    width: 150; label: cardBox.open ? "Hide reply" : "Read reply"
+                    onPressed: root.missionAction("read", cardBox.modelData)
+                  }
+                  VoiceButton {
+                    width: 150; label: root.voiceState.review?.local ? "Speak reply" : "Piper required"
+                    enabled: !!root.voiceState.review?.local && root.canActivate && !root.busy
+                    onPressed: root.missionAction("speak", cardBox.modelData)
+                  }
+                }
+                Row {
+                  spacing: 6
+                  VoiceButton {
+                    width: 150; label: "Follow up"; visible: cardBox.replied
+                    enabled: root.canActivate && !root.busy && !!root.voiceState.review?.typed
+                    onPressed: root.missionAction("follow", cardBox.modelData)
+                  }
+                  VoiceButton {
+                    width: 150; label: "Dismiss"
+                    enabled: !root.voiceState.review?.busy
+                    onPressed: root.missionAction("dismiss", cardBox.modelData)
+                  }
+                }
+                Text {
+                  objectName: "missionAnswer"
+                  visible: cardBox.open; width: parent.width
+                  wrapMode: Text.Wrap; textFormat: Text.PlainText
+                  text: cardBox.open ? cardBox.modelData.answer || "Loading…" : ""
+                  color: Commons.Color.notifications.text; font.pixelSize: 14
+                }
+              }
             }
           }
           VoiceButton { width: parent.width; label: "Clear list · does not cancel work"; onPressed: root.invoke("clear-missions") }

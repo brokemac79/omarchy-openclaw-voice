@@ -125,6 +125,14 @@ export class AudioDevices {
       this.binding = null;
     } finally { this.operation = 'idle'; this.onChange(); }
   }
+  async forPlayback() {
+    if (this.occupied) throw new VoiceError('audio_busy');
+    await this.refresh();
+    const output = this.resolved('output');
+    if (!output || this.occupied) throw new VoiceError('audio_device_unavailable');
+    this.binding = { output: output.name };
+    return output.name;
+  }
   async forVoice(inputOnly = false) {
     if (this.occupied) throw new VoiceError('audio_busy');
     await this.refresh();

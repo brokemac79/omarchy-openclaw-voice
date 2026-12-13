@@ -55,12 +55,28 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
     await review.cancel();
     if (command !== 'hide-text') return status();
   }
-  const activation = ['typed-inline', 'spoken-briefing', 'offline-assistant', 'local-assistant', 'review-inline', 'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
+  const activation = ['mission-follow', 'mission-speak', 'typed-inline', 'spoken-briefing', 'offline-assistant', 'local-assistant', 'review-inline', 'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
   if (activation && (review?.busy || guard?.blocked || owner.phase === 'stopping' || invocation.invokedAtMs <= stoppedAt)) {
     return { ...status(), startFailure: failureDetails(new VoiceError('activation_blocked')) };
   }
   switch (command) {
-    case 'clear-missions': missions.clear(); return { cleared: true };
+    case 'mission-list':
+    case 'mission-dismiss':
+      if (!review || !connected || !guard || guard.blocked || owner.presentation) throw Error('Private');
+      if (command === 'mission-dismiss') {
+        if (review.busy || !missions.forget(invocation.missionToken)) throw Error('Unavailable');
+        return { cards: missions.details() };
+      }
+      return { cards: missions.details(invocation.missionToken) };
+    case 'mission-follow':
+    case 'mission-speak':
+      if (!review?.start(invocation.channel, false, command === 'mission-follow', false,
+        { token: invocation.missionToken, speak: command === 'mission-speak' })) throw Error('Mission unavailable');
+      await review.pending;
+      return { outcome: review.phase };
+    case 'clear-missions':
+      if (review?.busy) throw Error('Finish the current review first');
+      missions.clear(); return { cleared: true };
     case 'spoken-briefing':
     case 'typed-inline':
     case 'offline-assistant':

@@ -163,3 +163,13 @@ test('wake startup preserves actionable audio selection failures before acquirin
   assert.equal(owner.failure.code, 'audio_device_unavailable');
   assert.equal(owner.standby, false); assert.equal(owner.requested, false);
 });
+
+test('mission replay needs only a speaker and never binds input', async () => {
+  const f = fixture();
+  f.data().input = [];
+  assert.equal(await f.device.forPlayback(), 'fixture-speaker');
+  assert.deepEqual(f.device.binding, {output:'fixture-speaker'});
+  f.data().output = [];
+  await assert.rejects(f.device.forPlayback());
+  assert.equal(f.device.binding, null);
+});

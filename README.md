@@ -29,7 +29,8 @@ download models, approve pairing or enable login startup. See the
   are excluded. Paste a reviewed excerpt yourself for other apps.
 - **“Review the failing tests and suggest a fix.”** Send a reviewed draft,
   close the editor and look for a [Mission](docs/MISSIONS.md) in the bar
-  controls. A reply is not proof of completion. Approvals stay in OpenClaw.
+  controls. Read or speak the reply, follow up in the original chat, or
+  dismiss that card. A reply is not proof of completion. Approvals stay in OpenClaw.
 - **“What's on my schedule?”** Choose **Draft briefing** or **Spoken briefing**,
   edit the request and press Send. The spoken version uses local Piper; keep
   the panel open. Data access depends on the agent's integrations.
