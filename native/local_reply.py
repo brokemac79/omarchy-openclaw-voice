@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from voices import model, selected
 import gi
 gi.require_version('Gst', '1.0')
 gi.require_version('GstApp', '1.0')
@@ -17,7 +18,7 @@ python = root / 'runtime/bin/python'
 synth = """
 import sys
 from piper import PiperVoice
-voice = PiperVoice.load('/voice/voice.onnx')
+voice = PiperVoice.load('/voice/' + sys.argv[1])
 for chunk in voice.synthesize(sys.stdin.read()):
     if chunk.sample_rate != 22050:
         raise ValueError()
@@ -39,7 +40,7 @@ def generate(text):
         if alias.parent != base.parent:
             raise ValueError()
         args += ['--ro-bind', str(base), str(alias)]
-    result = subprocess.run(args + ['/voice/runtime/bin/python', '-I', '-B', '-c', synth],
+    result = subprocess.run(args + ['/voice/runtime/bin/python', '-I', '-B', '-c', synth, model(selected()).name],
                             input=text.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             timeout=40, check=True)
     if not 0 < len(result.stdout) <= 44100 * 90:

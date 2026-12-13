@@ -203,3 +203,15 @@ test('local reasoning never submits the prompt even on model failure', async () 
     assert.equal(review.phase, fail ? 'failed' : 'spoken');
   }
 });
+
+import { speechText } from '../src/local-reply.mjs';
+
+test('Piper speaks weather and emphasis without Markdown', async () => {
+  const wait = replyFor('r','s','id',new AbortController().signal,500);
+  wait.accept({ event:'chat', payload:{ runId:'r', sessionKey:'s', state:'final',
+    message:{role:'assistant',content:'**Today:** **12°C** and *cloudy*.'} } });
+  assert.equal(await wait.promise, 'Today: 12 degrees Celsius and cloudy.');
+  assert.equal(speechText('## Forecast\n- **−1 °C**\n- 34.5°F'), 'Forecast minus 1 degree Celsius 34.5 degrees Fahrenheit');
+  assert.equal(speechText('[Read more](https://example.org) **here**. 2 * 3'), 'Read more here. 2 times 3');
+  assert.equal(speechText('**NO_REPLY**'), 'NO_REPLY');
+});

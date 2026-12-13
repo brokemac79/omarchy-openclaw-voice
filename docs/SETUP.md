@@ -72,3 +72,15 @@ Modes: `live` (default), `dictate`, `assistant`. Each command returns one JSON
 line with `ok`, `message`, `plan` and `digest`; failures exit 1. Preview again
 after changes. The digest detects stale installer inputs, not authenticity,
 concurrent edits, changes inside dependencies or Gateway readiness.
+
+## Local reply voice
+
+With Piper already configured and voice idle, right-click → Audio setup.
+Download an optional voice (~63 MB from Hugging Face), then choose Use.
+Both model and config are SHA-256 checked. Original voice restores the
+existing voice.onnx choice without deleting anything. Selection lives in
+the Piper directory and applies to the next synthesized reply across
+instances sharing that directory. It does not change GPT Live or send text
+to the download host. Review [model terms](../CREDITS.md) first.
+Spoken output removes common Markdown markers and expands °C and °F;
+displayed chat is unchanged.

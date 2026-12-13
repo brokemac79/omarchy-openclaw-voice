@@ -1,6 +1,21 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// Only the synthesized copy is normalized; keep the original answer intact.
+export function speechText(raw) {
+  return raw.replace(/```[^]*?(```|$)/g, ' ')
+    .replace(/!?\[([^\]\n]{1,512})\]\(https?:\/\/[^\s)]*\)/gi, '$1')
+    .replace(/https?:\/\/\S+/gi, 'link')
+    .replace(/^[ \t]*(?:#{1,6}|>|[-+*])\s+/gm, '')
+    .replace(/(\d)\s*\*\s*(?=\d)/g, '$1 times ')
+    .replace(/[*`]|_{2,}|~~/g, '')
+    .replace(/\b_([^_\n]+)_\b/g, '$1')
+    .replace(/([−-]?\d{1,6}(?:\.\d{1,6})?)\s*°\s*([CF])\b/gi, (_, n, scale) =>
+      n.replace(/^[−-]/, 'minus ') + (Math.abs(Number(n.replace('−', '-'))) === 1 ? ' degree ' : ' degrees ')
+        + (scale.toUpperCase() === 'C' ? 'Celsius' : 'Fahrenheit'))
+    .replace(/\s+/g, ' ').trim();
+}
+
 export function speak(text, device, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -43,8 +58,7 @@ export function replyFor(runId, sessionKey, sessionId, signal, timeout = 120000)
     if (m?.role !== 'assistant' || m.isError || m.isSideResult || p.isSideResult) return cancel();
     const raw = typeof m.content === 'string' ? m.content : Array.isArray(m.content)
       ? m.content.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join(' ') : '';
-    const text = raw.replace(/```[^]*?(```|$)/g, ' ').replace(/https?:\/\/\S+/g, 'link')
-      .replace(/\s+/g, ' ').trim();
+    const text = speechText(raw);
     if (!text || text === 'NO_REPLY') return cancel();
     resolve(text.length > 600 ? text.slice(0, 550).replace(/\s+\S*$/, '') + '. More in chat.' : text);
   }

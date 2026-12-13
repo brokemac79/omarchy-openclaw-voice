@@ -1,4 +1,4 @@
-import { replyFor } from './local-reply.mjs';
+import { replyFor, speechText } from './local-reply.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -178,7 +178,8 @@ export class Review {
           channel.write(JSON.stringify({ phase }) + '\n');
         };
         update('waiting');
-        const answer = await this.infer(message, signal);
+        const answer = speechText(await this.infer(message, signal)).slice(0, 600);
+        if (!answer) throw Error('Empty spoken reply');
         update('speaking');
         this.speaking = this.playback(answer, outputDevice, signal);
         await this.speaking;

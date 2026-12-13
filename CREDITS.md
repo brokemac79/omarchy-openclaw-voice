@@ -85,3 +85,9 @@ dataset is bundled. Optional synthetic qualification uses eSpeak NG or
 [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL) and an external LJSpeech
 voice; these are test generators, not product speech providers. See the model
 assessment for exact artifacts, hashes, licence distinctions and proof limits.
+
+Optional user-initiated voice downloads from rhasspy/piper-voices, not bundled:
+[Cori](https://huggingface.co/rhasspy/piper-voices/blob/787e2bde51f316fdd6727dbe37b765f37c766413/en/en_GB/cori/medium/MODEL_CARD)
+(Cori Samuel, NVIDIA Hi-Fi TTS, CC BY 4.0) and
+[Ryan](https://huggingface.co/rhasspy/piper-voices/blob/787e2bde51f316fdd6727dbe37b765f37c766413/en/en_US/ryan/medium/MODEL_CARD)
+(RyanSpeech, CC BY-NC-SA 4.0). Consult the model cards and dataset licences before use.
