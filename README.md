@@ -26,7 +26,10 @@ idle standard companion with lock guard, visible text, a resolved session ID,
 Wayland, PyGObject/GTK4, GStreamer App, bubblewrap and Voxtype with an installed
 Whisper model (tiny.en, base.en or small.en). Only Voxtype is qualified so far.
 Missing prerequisites can disable the action; decoder failure never falls back
-to cloud or paste. Open from controls or `openclaw-voice review`. Press Record,
+to cloud or paste. Right-click the bar icon and choose **Dictate & Review**.
+The same panel shows the destination, recording controls and editable draft.
+Closing it discards unsent text. The standalone `openclaw-voice review`
+command still opens its own editor. Press Record,
 then Finish (30s limit). Correct the draft, check the destination and explicitly
 Send to OpenClaw, or Discard. To change destination discard first. Check replies
 in that chat. Acceptance does not prove completion. Never automatically resend

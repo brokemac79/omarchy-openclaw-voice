@@ -43,11 +43,15 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
     await review.cancel();
     if (command !== 'hide-text') return status();
   }
-  const activation = ['review','talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
+  const activation = ['review-inline', 'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
   if (activation && (review?.busy || guard?.blocked || owner.phase === 'stopping' || invocation.invokedAtMs <= stoppedAt)) {
     return { ...status(), startFailure: failureDetails(new VoiceError('activation_blocked')) };
   }
   switch (command) {
+    case 'review-inline':
+      if (!invocation.channel || !destinations.selected()?.sessionId || !review?.start(invocation.channel)) throw Error('Review unavailable');
+      await review.pending;
+      return { outcome: review.phase };
     case 'review':
       if (!destinations.selected()?.sessionId || !review?.start()) throw Error('Review unavailable');
       return { reviewStarted: true };

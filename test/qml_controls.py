@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
+import threading
 import subprocess
 import tempfile
 import time
@@ -30,6 +32,26 @@ try:
             'speechQuiet': False, 'speechQuietRequested': False, 'workStatus': 'unknown',
             'lastResult': 'Synthetic final text survives Quiet and End voice.'}))
         (runtime / 'level').write_text('0 0')
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(runtime / 'control.sock'))
+        server.listen()
+        received = []
+
+        def simulate():
+            for _ in range(2):
+                with server.accept()[0] as conn:
+                    stream = conn.makefile('rb')
+                    for reply in [{'phase': 'ready', 'destination': 'Fixture'}, {'phase': 'recording'},
+                                  {'phase': 'editing', 'text': 'Synthetic draft'}, {'ok': True}]:
+                        line = stream.readline()
+                        if not line:
+                            received.append('closed')
+                            break
+                        received.append(json.loads(line))
+                        conn.sendall((json.dumps(reply) + '\n').encode())
+                    stream.close()
+
+        threading.Thread(target=simulate, daemon=True).start()
         receipt = root / 'commands.jsonl'
         control = root / "fake control 'literal;args'"
         control.write_text('#!/usr/bin/python3\nimport json,sys\nfrom pathlib import Path\n'
@@ -83,7 +105,29 @@ ShellRoot {
       const top = review.mapToItem(panel.contentItem, 0, 0).y;
       if (!panel.visible || !review.visible || !review.enabled || top < 0 || top + review.height > 135) failures++;
       find(review, "reviewHit").clicked(null);
+    } else if (index === 6 || index === 7 || index === 8) {
+      const lookup = (item, name) => {
+        if (item.objectName === name) return item;
+        for (let child of item.children) {
+          const found = lookup(child, name);
+          if (found) return found;
+        }
+        return null;
+      };
+      if (panel.draftPhase !== ["ready","recording","editing"][index-6]) failures++;
+      if (index === 8) {
+        const edit = lookup(panel.contentItem, "inlineText");
+        if (edit.text !== "Synthetic draft" || !edit.visible || !panel.visible) failures++;
+        edit.text = "Corrected";
+      }
+      lookup(panel.contentItem, "primary").clicked(null);
+    } else if (index === 9) {
+      if (panel.drafting || !panel.invoke("review")) failures++;
+    } else if (index === 10) {
+      if (panel.draftPhase !== "ready") failures++;
+      panel.visible = false;
     } else {
+      if (panel.drafting) failures++;
       if (!panel.report.includes("reachable") || panel.report.includes("fixture-secret")) failures++;
       panel.visible = false;
       console.log("CONTROLS_QML_RESULT " + failures); Qt.quit();
@@ -96,12 +140,17 @@ ShellRoot {
                                 capture_output=True, text=True, timeout=10)
         output = result.stdout + result.stderr
         commands = [json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
-        if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check'], ['review']]
+        server.close()
+        if received != [{'command': 'review-inline'}, {'action': 'record'}, {'action': 'finish'},
+                         {'action': 'send', 'text': 'Corrected'}, {'command': 'review-inline'}, 'closed']:
+            print(output)
+            raise SystemExit('Inline review proof failed: ' + repr(received))
+        if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check']]
                 or any(error in output for error in ('ReferenceError', 'TypeError', 'Failed to load configuration'))
                 or (capture and not Path(capture).is_file())):
             print(output)
             raise SystemExit('Voice controls QML proof failed: ' + repr(commands))
-        print('PASS right-click, visible review button and literal review dispatch; independent literal commands, unavailable Cancel, stale-state refusal, safe End voice and panel fit.')
+        print('PASS right-click, visible review button and inline record, finish, edit, send and close; independent literal commands, unavailable Cancel, stale-state refusal, safe End voice and panel fit.')
 finally:
     if runtime.exists():
         shutil.rmtree(runtime)

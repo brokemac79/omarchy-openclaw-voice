@@ -170,6 +170,7 @@ BarWidget {
   }
   VoiceControls {
     id: controlsView
+    reviewPath: root.voiceRuntime ? root.voiceRuntime + "/control.sock" : ""
     onCheckSetup: {
       if (!setupCheck.running) { report = "Checking without audio…"; setupCheck.running = true }
     }

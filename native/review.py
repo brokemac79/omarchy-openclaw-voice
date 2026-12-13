@@ -131,6 +131,9 @@ class Review:
             self.pcm.clear()
 
     def edit(self, text):
+        if self.settings.get('inline'):
+            print(json.dumps({'draft': text}), flush=True)
+            return False
         if not self.closed:
             self.editor.get_buffer().set_text(text)
             self.editor.set_editable(True)
@@ -149,7 +152,25 @@ class Review:
         print(json.dumps({'confirmed': text}), flush=True)
         self.close()
 
+    def inline_command(self, fd, condition):
+        if condition & (GLib.IO_HUP | GLib.IO_ERR):
+            return self.close()
+        action = sys.stdin.readline(32)
+        if action == 'record\n' and not hasattr(self, 'started'):
+            self.toggle()
+        elif action == 'finish\n' and hasattr(self, 'started'):
+            if self.pipeline:
+                self.finish()
+        else:
+            return self.close()
+        return True
+
     def run(self):
+        if self.settings.get('inline'):
+            GLib.io_add_watch(0, GLib.IO_HUP | GLib.IO_ERR | GLib.IO_IN, self.inline_command)
+            print('ready', flush=True)
+            self.loop.run()
+            return
         GLib.io_add_watch(0, GLib.IO_HUP | GLib.IO_ERR | GLib.IO_IN, lambda *_: self.close())
         self.window.present()
         self.loop.run()

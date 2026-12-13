@@ -14,7 +14,7 @@ export function canReview(model) {
 }
 
 // No text on argv, in the shared state file, or in diagnostic logs.
-export function editor(settings, signal, progress) {
+export function editor(settings, signal, progress, channel) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn('/usr/bin/python3', ['-B', script],
@@ -22,6 +22,26 @@ export function editor(settings, signal, progress) {
     let buffer = '', phase = 'ready', draft, failed = false, timer;
     const kill = () => child.kill('SIGKILL');
     const fail = () => { failed = true; kill(); };
+    const notify = value => channel?.write(JSON.stringify(value) + '\n');
+    let input = '', requested = false, finishing = false;
+    const receive = chunk => {
+      input += chunk;
+      if (input.length > 32768) return fail();
+      if (!input.includes('\n')) return;
+      try {
+        const data = JSON.parse(input);
+        input = '';
+        if (signal.aborted) return fail();
+        if (data.action === 'record' && phase === 'ready' && !requested) {
+          requested = true; child.stdin.write('record\n');
+        } else if (data.action === 'finish' && phase === 'recording' && !finishing) {
+          finishing = true; child.stdin.write('finish\n');
+        } else if (data.action === 'send' && phase === 'editing' && typeof data.text === 'string') {
+          draft = data.text; phase = 'confirmed'; child.stdin.end();
+        } else fail();
+      } catch { fail(); }
+    };
+    channel?.on('data', receive);
     child.on('error', () => { failed = true; });
     child.stdin.on('error', fail);
     signal.addEventListener('abort', kill, { once: true });
@@ -33,23 +53,34 @@ export function editor(settings, signal, progress) {
       while (buffer.includes('\n')) {
         const pos = buffer.indexOf('\n'), line = buffer.slice(0, pos);
         buffer = buffer.slice(pos + 1);
+        if (channel && phase === 'ready' && line === 'ready') {
+          notify({ phase, destination: settings.destination }); continue;
+        }
+        if (channel && phase === 'processing' && line.startsWith('{')) {
+          try {
+            const text = JSON.parse(line).draft;
+            if (!text || typeof text !== 'string' || text.length > 4000) return fail();
+            phase = 'editing'; progress(phase); notify({ phase, text }); continue;
+          } catch { return fail(); }
+        }
         if (line === 'recording' && phase === 'ready') timer = setTimeout(fail, 32000);
         else if (line === 'processing' && phase === 'recording') clearTimeout(timer);
-        else if (line === 'editing' && phase === 'processing') { /* ready for explicit confirmation */ }
-        else if (phase === 'editing' && line.startsWith('{')) {
+        else if (!channel && line === 'editing' && phase === 'processing') { /* ready for explicit confirmation */ }
+        else if (!channel && phase === 'editing' && line.startsWith('{')) {
           try { draft = JSON.parse(line).confirmed; } catch { return fail(); }
           phase = 'confirmed'; continue;
         } else return fail();
-        phase = line; progress(phase);
+        phase = line; progress(phase); notify({ phase });
       }
     });
     child.once('close', code => {
+      channel?.off('data', receive);
       clearTimeout(timer); clearTimeout(deadline);
       signal.removeEventListener('abort', kill);
       if (failed || code !== 0 || buffer || signal.aborted) reject(Error('Editor unavailable'));
       else resolve(draft);
     });
-    child.stdin.write(JSON.stringify(settings) + '\n');
+    child.stdin.write(JSON.stringify({ ...settings, inline: !!channel }) + '\n');
   });
 }
 
@@ -63,11 +94,16 @@ export class Review {
     // Discovery and send can still be pending, but neither owns a microphone.
     await this.editing?.catch(() => {});
   }
-  start() {
+  start(channel) {
     if (this.busy || !this.allowed()) return false;
     this.controller = new AbortController();
     this.phase = 'ready';
-    this.pending = this.run(this.controller.signal).finally(() => {
+    const controller = this.controller;
+    const discard = () => controller.abort();
+    channel?.setTimeout(310000);
+    channel?.once('close', discard);
+    this.pending = this.run(controller.signal, channel).finally(() => {
+      channel?.off('close', discard);
       this.editing = null;
       this.audio.binding = null;
       this.controller = null;
@@ -76,7 +112,7 @@ export class Review {
     this.render();
     return true;
   }
-  async run(signal) {
+  async run(signal, channel) {
     let sent = false;
     const check = () => {
       signal.throwIfAborted();
@@ -91,7 +127,7 @@ export class Review {
       if (check() !== pinned) throw Error('Destination changed');
       this.editing = this.edit({ inputDevice, model: this.model,
         destination: [target.agent, target.label, target.target].join(' · ') }, signal,
-        phase => { this.phase = phase; this.render(); });
+        phase => { this.phase = phase; this.render(); }, channel);
       const message = await this.editing;
       if (message == null) { this.phase = 'discarded'; return; }
       if (typeof message !== 'string' || !message.trim() || message.length > 4000 || message.includes('\0')) {

@@ -26,7 +26,9 @@ Unix permissions are not a defence against an attacker who controls that user.
 
 Optional Dictate & Review uses local PCM in process memory and a private
 tmpfs in an isolated Voxtype decoder, not Talk, focus paste or a clipboard
-bridge. The editor is an ordinary desktop window, not protected from screen
+bridge. Inline review exchanges drafts over the private control socket, not
+command arguments or the state file. Closing the controls drops the draft
+connection. Neither the inline nor standalone editor is protected from screen
 capture or a compromised desktop. Stop, lock detection, disconnection and
 the five-minute editor deadline invalidate unsent drafts. Only explicit Send
 submits the edited text via chat.send with an expected session ID. Normal
