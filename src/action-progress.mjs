@@ -6,8 +6,9 @@ const responseTypes = new Set(['output.text.delta', 'output.text.done', 'output.
   'turn.ended', 'turn.cancelled', 'tool.call', 'tool.progress', 'tool.result', 'tool.error']);
 
 export class ActionProgress {
-  constructor() { this.clear(); }
+  constructor(now = () => performance.now()) { this.now = now; this.clear(); }
   clear() {
+    this.latest = null;
     this.turns = new Map(); this.cards = []; this.sequence = -1;
     this.nextNumber = 1; this.earlierUnknown = 0; this.untracked = false;
   }
@@ -24,21 +25,37 @@ export class ActionProgress {
     if (!turn) {
       // Freeze correlation when the bounded ledger fills. Evicting identities
       // could make a late transcript appear to be a new request.
-      if (this.turns.size >= TURN_LIMIT) { this.untracked = true; return; }
+      if (this.turns.size >= TURN_LIMIT) { this.latest = null; this.untracked = true; return; }
       turn = { responded: false, card: null };
       this.turns.set(event.turnId, turn);
     }
     if (heard && !turn.card) {
       const card = { number: this.nextNumber++, status: turn.responded ? 'unknown' : 'heard' };
+      turn.heardAt = this.now();
+      this.latest = turn;
       turn.card = card; this.cards.push(card);
       if (this.cards.length > ACTION_CARD_LIMIT) { this.cards.shift(); this.earlierUnknown++; }
     } else if (!heard) {
+      if (['turn.ended', 'turn.cancelled', 'output.text.done', 'tool.error'].includes(event.type)) turn.closed = true;
+      if (['output.audio.started', 'output.text.delta'].includes(event.type)) turn.outputAt = this.now();
       turn.responded = true;
       if (turn.card) turn.card.status = 'unknown';
     }
   }
-  end() { for (const card of this.cards) card.status = 'unknown'; }
-  dismiss() { this.cards = []; this.earlierUnknown = 0; this.untracked = false; }
+  // Presentation only: native Talk can start audio before transcription and
+  // pause for a consult. Silence is not evidence of a running agent.
+  waitLabel(lastAudio) {
+    const turn = this.latest;
+    if (!turn || turn.closed) return '';
+    const now = this.now(), seconds = Math.max(0, Math.floor((now - turn.heardAt) / 1000));
+    if (turn.outputAt !== undefined || lastAudio > turn.heardAt) {
+      return now - Math.max(turn.outputAt ?? turn.heardAt, lastAudio) >= 5000
+        ? `Heard ${seconds}s ago · Reply paused` : '';
+    }
+    return seconds < 2 ? 'Heard · Waiting for reply' : `Waiting for reply · ${seconds}s`;
+  }
+  end() { this.latest = null; for (const card of this.cards) card.status = 'unknown'; }
+  dismiss() { this.latest = null; this.cards = []; this.earlierUnknown = 0; this.untracked = false; }
   snapshot() {
     return { actionCards: this.cards.map(card => ({ ...card })), earlierUnknown: this.earlierUnknown,
       additionalUnknown: this.untracked };

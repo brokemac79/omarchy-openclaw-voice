@@ -1,4 +1,4 @@
-import { replyFor } from './local-reply.mjs';
+import { replyFor, speechText } from './local-reply.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -85,9 +85,37 @@ export function editor(settings, signal, progress, channel) {
   });
 }
 
+export function typedEditor(settings, signal, progress, channel) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let buffer = '';
+    const timer = setTimeout(abort, 300000);
+    function cleanup() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      channel.off('data', receive);
+    }
+    function abort() { cleanup(); reject(Error('Draft closed')); }
+    function receive(chunk) {
+      buffer += chunk;
+      if (buffer.length > 32768) return abort();
+      if (!buffer.includes('\n')) return;
+      try {
+        const data = JSON.parse(buffer);
+        if (signal.aborted || data.action !== 'send' || typeof data.text !== 'string') return abort();
+        cleanup(); resolve(data.text);
+      } catch { abort(); }
+    }
+    signal.addEventListener('abort', abort, { once: true });
+    channel.on('data', receive);
+    progress('editing');
+    channel.write(JSON.stringify({ phase: 'editing', destination: settings.destination, text: '' }) + '\n');
+  });
+}
+
 export class Review {
-  constructor({ destinations, audio, rpc, allowed, render, model, playback, edit = editor }) {
-    Object.assign(this, { destinations, audio, rpc, allowed, render, model, playback, edit });
+  constructor({ destinations, audio, rpc, allowed, render, model, playback, missions, infer, edit = editor }) {
+    Object.assign(this, { destinations, audio, rpc, allowed, render, model, playback, missions, infer, edit });
   }
   get busy() { return !!this.controller; }
   async cancel() {
@@ -96,7 +124,10 @@ export class Review {
     await this.speaking?.catch(() => {});
     await this.editing?.catch(() => {});
   }
-  start(channel, local = false) {
+  start(channel, local = false, typed = false, offline = false, action = null) {
+    if (action && (!channel || !this.missions || !action.token ||
+        (action.speak ? !this.playback || !this.missions.answer(action.token) : !typed))) return false;
+    if ((typed && !channel) || (offline && (!this.infer || !local || typed))) return false;
     if (local && (!channel || !this.playback)) return false;
     if (this.busy || !this.allowed()) return false;
     this.controller = new AbortController();
@@ -105,7 +136,7 @@ export class Review {
     const discard = () => controller.abort();
     channel?.setTimeout(310000);
     channel?.once('close', discard);
-    this.pending = this.run(controller.signal, channel, local).finally(() => {
+    this.pending = this.run(controller.signal, channel, local, typed, offline, action).finally(() => {
       this.reply?.cancel();
       this.reply = this.speaking = null;
       channel?.off('close', discard);
@@ -117,22 +148,39 @@ export class Review {
     this.render();
     return true;
   }
-  async run(signal, channel, local) {
-    let sent = false;
+  async run(signal, channel, local, typed, offline, action) {
+    let sent = false, mission;
     const check = () => {
       signal.throwIfAborted();
       if (!this.allowed()) throw Error('Review no longer allowed');
+      if (offline) return "offline";
       const target = this.destinations.selected();
       if (!target?.binding || !target.sessionId) throw Error('Unknown physical destination');
-      return JSON.stringify([target.binding, target.sessionId, target.agent, target.label, target.target]);
+      const pin = JSON.stringify([target.binding, target.sessionId, target.agent, target.label, target.target]);
+      if (action && !action.speak && !this.missions.matches(action.token, pin)) throw Error('Original chat unavailable');
+      return pin;
     };
     try {
-      const pinned = check(), target = this.destinations.selected();
-      const { inputDevice, outputDevice } = await this.audio.forVoice(!local);
+      const pinned = check(), target = offline ? null : this.destinations.selected();
+      if (action?.speak) {
+        const device = await this.audio.forPlayback();
+        check();
+        const clean = speechText(this.missions.answer(action.token));
+        if (!clean || clean === 'NO_REPLY' || channel.destroyed) throw Error('No spoken text');
+        const text = clean.length > 600 ? clean.slice(0, 550).replace(/\s+\S*$/, '') + '. More in the panel.' : clean;
+        this.phase = 'speaking';
+        this.render();
+        channel.write(JSON.stringify({ phase: 'speaking', destination: 'This device' }) + '\n');
+        this.speaking = this.playback(text, device, signal);
+        await this.speaking;
+        this.phase = 'spoken';
+        return;
+      }
+      const { inputDevice, outputDevice } = typed && !local ? {} : await this.audio.forVoice(!local);
       if (local && !outputDevice) throw Error('Output unavailable');
       if (check() !== pinned) throw Error('Destination changed');
-      this.editing = this.edit({ inputDevice, model: this.model,
-        destination: [target.agent, target.label, target.target].join(' · ') }, signal,
+      this.editing = (typed ? typedEditor : this.edit)({ inputDevice, model: this.model,
+        destination: offline ? "Local model · no tools" : [target.agent, target.label, target.target].join(' · ') }, signal,
         phase => { this.phase = phase; this.render(); }, channel);
       const message = await this.editing;
       if (message == null) { this.phase = 'discarded'; return; }
@@ -140,13 +188,31 @@ export class Review {
         throw Error('Invalid draft');
       }
       this.phase = 'checking'; this.render();
+      if (offline) {
+        const update = phase => {
+          check();
+          if (channel.destroyed) throw Error('Closed');
+          this.phase = phase; this.render();
+          channel.write(JSON.stringify({ phase }) + '\n');
+        };
+        update('waiting');
+        const answer = speechText(await this.infer(message, signal)).slice(0, 600);
+        if (!answer) throw Error('Empty spoken reply');
+        update('speaking');
+        this.speaking = this.playback(answer, outputDevice, signal);
+        await this.speaking;
+        this.phase = 'spoken';
+        return;
+      }
       await this.destinations.refresh();
       if (check() !== pinned) throw Error('Destination changed');
       const idempotencyKey = randomUUID();
       if (local) this.reply = replyFor(idempotencyKey, target.binding.sessionKey, target.sessionId, signal);
+      mission = this.missions?.begin({ request: message, pin: pinned, sessionKey: target.binding.sessionKey, sessionId: target.sessionId, runId: idempotencyKey });
       sent = true;
       const result = await this.rpc('chat.send', { sessionKey: target.binding.sessionKey,
         expectedSessionId: target.sessionId, idempotencyKey, message, deliver: false });
+      mission?.ack(result);
       this.phase = result?.runId && ['started','in_flight','queued'].includes(result.status) ? 'accepted' : 'unknown';
       if (!local || this.phase !== 'accepted' || result.runId !== idempotencyKey) return;
       const update = phase => {
@@ -166,6 +232,7 @@ export class Review {
         this.phase = 'spoken';
       } catch { this.phase = signal.aborted ? 'quiet' : 'noReply'; }
     } catch {
+      mission?.fail();
       this.phase = sent ? 'unknown' : signal.aborted ? 'discarded' : 'failed';
     }
   }

@@ -23,8 +23,12 @@ try:
         for module in ('Commons', 'Ui', 'services'):
             (root / module).symlink_to(Path('/usr/share/omarchy/shell') / module, target_is_directory=True)
         (root / 'plugin').mkdir()
-        for filename in ('VoiceIndicator.qml', 'VoiceControls.qml', 'AudioPanel.qml', 'HoldPanel.qml', 'AnswerPanel.qml', 'AnswerText.js', 'DestinationPicker.qml', 'ActionCards.qml', 'VoiceOrb.qml', 'TranscriptBubble.qml', 'Instance.js', 'openclaw-voice.svg'):
+        for filename in ('VoiceIndicator.qml', 'VoiceControls.qml', 'SetupWizard.qml', 'VoiceButton.qml', 'AudioPanel.qml', 'HoldPanel.qml', 'AnswerPanel.qml', 'AnswerText.js', 'DestinationPicker.qml', 'ActionCards.qml', 'VoiceOrb.qml', 'TranscriptBubble.qml', 'Instance.js', 'openclaw-voice.svg'):
             shutil.copyfile(source / filename, root / 'plugin' / filename)
+        (root / 'plugin/native').mkdir()
+        (root / 'plugin/native/context.py').write_text(
+            'import json, sys\nassert sys.argv[1:] == ["selection"]\n'
+            'print(json.dumps({"ok":True,"text":"Synthetic quotation"}))')
         runtime.mkdir(mode=0o700)
         (runtime / 'state.json').write_text(json.dumps({
             'status': 'listening', 'text': 'Talk ready', 'updated': time.time(),
@@ -50,6 +54,14 @@ try:
                         received.append(json.loads(line))
                         conn.sendall((json.dumps(reply) + '\n').encode())
                     stream.close()
+
+            with server.accept()[0] as conn:
+                stream = conn.makefile('rb')
+                received.append(json.loads(stream.readline()))
+                conn.sendall(b'{"phase":"editing","text":"","destination":"Fixture"}\n')
+                received.append(json.loads(stream.readline()))
+                conn.sendall(b'{"ok":true,"outcome":"accepted"}\n')
+                stream.close()
 
         threading.Thread(target=simulate, daemon=True).start()
         receipt = root / 'commands.jsonl'
@@ -80,14 +92,24 @@ ShellRoot {
       if (panel.invoke("quiet") || panel.invoke("mute")) failures++;
       panel.busy = true; if (!panel.invoke("stop")) failures++;
       panel.current = true;
-      panel.voiceState = ({callRequested:false, text:"Device pairing required", recoveryAction:"Approve this device in OpenClaw, then start voice again."});
+      panel.voiceState = ({lastFailure:{stage:"connection-exchange",code:"offer_server_error",message:"Fixture failure",recovery:"Retry later"},callRequested:false, text:"Device pairing required", recoveryAction:"Approve this device in OpenClaw, then start voice again."});
       if (panel.inCall || panel.invoke("quiet") || !panel.voiceState.recoveryAction) failures++;
       if (panel.implicitHeight > 620 || panel.implicitHeight < 200) failures++;
     } else if (index === 3) {
       panel.busy = false;
+      const findError = item => {
+        if (item.objectName === "lastVoiceError") return item;
+        for (const child of item.children) {
+          const value = findError(child);
+          if (value) return value;
+        }
+        return null;
+      };
+      const issue = findError(panel.contentItem);
+      if (!issue || !issue.visible || !issue.text.includes("offer_server_error") || !issue.text.includes("Retry later")) failures++;
       if (!panel.invoke("setup-check")) failures++;
     } else if (index === 4) {
-      panel.voiceState = ({status:"idle", companionVersion:"0.7.0", review:{available:true,local:true}});
+      panel.voiceState = ({status:"idle", companionVersion:"0.7.0", review:{available:true,local:true,typed:true}});
       const button = indicator.children.find(child => child.tooltipText !== undefined);
       button.triggerPress(Qt.RightButton);
       if (panel.visible) failures++;
@@ -126,6 +148,24 @@ ShellRoot {
     } else if (index === 10) {
       if (panel.draftPhase !== "ready") failures++;
       panel.visible = false;
+    } else if (index === 11) {
+      panel.visible = true;
+      if (!panel.invoke("typed-inline")) failures++;
+    } else if (index === 12) {
+      if (panel.draftPhase !== "editing" || panel.draftTarget !== "Fixture") failures++;
+      panel.addContext("selection");
+    } else if (index === 13) {
+      const lookup = item => {
+        if (item.objectName === "inlineText") return item;
+        for (let child of item.children) {
+          const found = lookup(child);
+          if (found) return found;
+        }
+        return null;
+      };
+      const field = lookup(panel.contentItem);
+      if (!field || !field.text.includes("Synthetic quotation") || panel.capturePending) failures++;
+      else { field.text = "Reviewed context"; panel.advance(); }
     } else {
       if (panel.drafting) failures++;
       if (!panel.report.includes("reachable") || panel.report.includes("fixture-secret")) failures++;
@@ -142,7 +182,8 @@ ShellRoot {
         commands = [json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
         server.close()
         if received != [{'command': 'review-inline'}, {'action': 'record'}, {'action': 'finish'},
-                         {'action': 'send', 'text': 'Corrected'}, {'command': 'local-assistant'}, 'closed']:
+                         {'action': 'send', 'text': 'Corrected'}, {'command': 'local-assistant'}, 'closed',
+                         {'command': 'typed-inline'}, {'action': 'send', 'text': 'Reviewed context'}]:
             print(output)
             raise SystemExit('Inline review proof failed: ' + repr(received))
         if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check']]
@@ -150,7 +191,7 @@ ShellRoot {
                 or (capture and not Path(capture).is_file())):
             print(output)
             raise SystemExit('Voice controls QML proof failed: ' + repr(commands))
-        print('PASS right-click, visible review button and inline record, finish, edit, send and close; independent literal commands, unavailable Cancel, stale-state refusal, safe End voice and panel fit.')
+        print('PASS typed context preview and edit, right-click, visible review button and inline record, finish, edit, send and close; independent literal commands, unavailable Cancel, stale-state refusal, safe End voice and panel fit.')
 finally:
     if runtime.exists():
         shutil.rmtree(runtime)

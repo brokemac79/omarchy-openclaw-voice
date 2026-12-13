@@ -28,6 +28,14 @@ BarWidget {
   readonly property string voiceRuntime: voiceBasename ? Quickshell.env("XDG_RUNTIME_DIR") + "/" + voiceBasename : ""
   readonly property string controlPath: Instance.controlPath(voiceInstance, voiceControl, Quickshell.env("HOME"))
   readonly property bool configured: voiceBasename !== "" && controlPath !== ""
+  Process {
+    id: launcherCheck
+    command: ["/usr/bin/test", "-x", root.controlPath]
+    onExited: (code, status) => {
+      if (code === 0) root.toggleVoice()
+      else { controlsView.setupOpen = true; controlsView.visible = true }
+    }
+  }
   function toggleVoice() {
     if (control.running && ["review", "toggle", "talk-timed", "standby-conversation"].includes(control.operation) || controlsState.review?.busy || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
     else runControl("toggle")
@@ -40,7 +48,7 @@ BarWidget {
       }
       return
     }
-    if (!configured || voiceStop.running || control.running || !["review", "hide-text", "show-text", "talk-timed", "standby-conversation", "toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
+    if (!configured || voiceStop.running || control.running || !["clear-missions", "review", "hide-text", "show-text", "talk-timed", "standby-conversation", "toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
     control.operation = command
     control.destinationId = ""
     control.running = true
@@ -170,6 +178,7 @@ BarWidget {
   }
   VoiceControls {
     id: controlsView
+    setupAllowed: root.voiceInstance === "default"
     reviewPath: root.voiceRuntime ? root.voiceRuntime + "/control.sock" : ""
     onCheckSetup: {
       if (!setupCheck.running) { report = "Checking without audio…"; setupCheck.running = true }
@@ -190,6 +199,7 @@ BarWidget {
   property string status: "stopped"
   property string label: ""
   property real updatedAt: 0
+  readonly property int pendingMissions: status === "stopped" ? 0 : (controlsState.review?.missions || []).filter(m => ["sending","waiting"].includes(m.phase)).length
   readonly property string activationState: voiceStop.running ? "Stopping" : updatedAt === 0 || status === "stopped" ? "Unknown"
     : controlsState.callRequested && controlsState.inputMuted ? "Input muted · capture open"
     : status === "review" ? (controlsState.review?.phase === "recording" ? "Local recording" : "Draft")
@@ -335,7 +345,7 @@ BarWidget {
         text: voiceStop.running ? "…" : root.activationState === "Unknown" ? "?"
           : root.status === "review" ? (root.controlsState.review?.phase === "recording" ? "●" : "D")
           : root.status === "standby" ? "L" : root.controlsState.callRequested
-          ? (root.controlsState.inputMuted ? "M" : "●") : ""
+          ? (root.controlsState.inputMuted ? "M" : "●") : root.pendingMissions ? String(root.pendingMissions) : ""
         font.bold: true
         color: button.foreground
         style: Text.Outline
@@ -358,7 +368,11 @@ BarWidget {
     onPressed: function(b) {
       // Approval remains in OpenClaw; a click only starts or ends voice.
       if (b === Qt.RightButton) { answerView.visible = false; audioView.visible = false; holdView.visible = false; controlsView.visible = !controlsView.visible }
-      else if (b === Qt.LeftButton) root.toggleVoice()
+      else if (b === Qt.LeftButton) {
+        if (controlsView.setupOpen && controlsView.visible && !root.controlsState.callRequested) return
+        if (controlsView.setupAllowed && !root.updatedAt) launcherCheck.running = true
+        else root.toggleVoice()
+      }
     }
   }
 }

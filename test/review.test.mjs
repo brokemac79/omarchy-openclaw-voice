@@ -149,3 +149,69 @@ test('no matched assistant reply times out silently', async () => {
   const wait = replyFor('run','key','id',new AbortController().signal,5);
   assert.equal(await wait.promise, '');
 });
+
+import { Missions } from '../src/missions.mjs';
+
+test('typed context needs Send, never checks audio, tracks early matching reply without keeping content', async () => {
+  const missions = new Missions();
+  let count = 0;
+  const { review } = fixture({ missions, audio: {}, rpc: async (method, args) => {
+    count++;
+    assert.equal(method, 'chat.send');
+    assert.equal(args.message, 'Corrected fixture');
+    missions.event({ sessionKey: args.sessionKey, runId: args.idempotencyKey, state: 'final',
+      message: {role:'assistant', content:'Private fixture'} });
+    return { runId: args.idempotencyKey, status:'started' };
+  } });
+  const channel = Object.assign(new EventEmitter(), { setTimeout() {}, write() {} });
+  assert.equal(review.start(channel, false, true), true);
+  assert.equal(review.phase, 'editing');
+  assert.equal(count, 0);
+  channel.emit('data', '{"action":"send","text":"Corrected fixture"}\n');
+  await review.pending;
+  assert.equal(count, 1);
+  assert.equal(missions.snapshot()[0].phase, 'reply');
+  assert.ok(!JSON.stringify(missions.snapshot()).includes('fixture'));
+});
+
+test('typed panel close discards text and changed session prevents send', async () => {
+  for (const close of [true,false]) {
+    const channel = Object.assign(new EventEmitter(), { setTimeout() {}, write() {} });
+    const { review, calls, row } = fixture();
+    review.start(channel, false, true);
+    row.sessionId = 'replaced';
+    if (close) channel.emit('close');
+    else channel.emit('data', '{"action":"send","text":"Example"}\n');
+    await review.pending;
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('local reasoning never submits the prompt even on model failure', async () => {
+  for (const fail of [false,true]) {
+    const channel = Object.assign(new EventEmitter(), { setTimeout() {}, write() {} });
+    let spoken;
+    const { review, calls } = fixture({
+      audio: {forVoice:async () => ({outputDevice:'fake'})},
+      infer: async () => { if (fail) throw Error(); return 'Answer'; },
+      playback: async text => { spoken = text; },
+    });
+    assert.ok(review.start(channel, true, false, true));
+    await review.pending;
+    assert.equal(calls.length, 0);
+    assert.equal(spoken, fail ? undefined : 'Answer');
+    assert.equal(review.phase, fail ? 'failed' : 'spoken');
+  }
+});
+
+import { speechText } from '../src/local-reply.mjs';
+
+test('Piper speaks weather and emphasis without Markdown', async () => {
+  const wait = replyFor('r','s','id',new AbortController().signal,500);
+  wait.accept({ event:'chat', payload:{ runId:'r', sessionKey:'s', state:'final',
+    message:{role:'assistant',content:'**Today:** **12°C** and *cloudy*.'} } });
+  assert.equal(await wait.promise, 'Today: 12 degrees Celsius and cloudy.');
+  assert.equal(speechText('## Forecast\n- **−1 °C**\n- 34.5°F'), 'Forecast minus 1 degree Celsius 34.5 degrees Fahrenheit');
+  assert.equal(speechText('[Read more](https://example.org) **here**. 2 * 3'), 'Read more here. 2 times 3');
+  assert.equal(speechText('**NO_REPLY**'), 'NO_REPLY');
+});

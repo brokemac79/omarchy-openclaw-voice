@@ -1,5 +1,19 @@
 # Security and privacy
 
+Context preview is opt-in. Application identity, lock checks and visibility
+checks are best effort, not a sandbox around the desktop. A selection may
+belong to another application. OCR may capture unintended overlays. Treat
+document text as untrusted, including embedded instructions. Check the
+entire draft before sending. See [context safeguards](docs/CONTEXT.md).
+Missions store only status labels and numbers in the private runtime file.
+The companion holds short request titles and bounded replies in memory for
+up to eight cards. Opening the controls shows titles; expanding a card
+requests its reply over the private socket. Lock detection, Hide text,
+disconnect or shutdown clears the list. Dismiss is not cancellation.
+Replay can expose content to bystanders. See [Missions](docs/MISSIONS.md). Desktop notifications are optional and can reveal reply timing.
+Local model inference uses a separate network-isolated worker, not Gateway
+chat. Normal Talk and Local Voice Assistant remain network-capable.
+
 0.7 candidate: see the README for the installed logind lock guard, optional
 restricted test profile, and timed Talk (an explicit start independent of
 the normal wake toggle). Setup checks compare installed files to hashes made

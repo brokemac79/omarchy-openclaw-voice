@@ -3,6 +3,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -13,6 +14,38 @@ PanelWindow {
   property bool current: false
   property bool configured: false
   property bool busy: false
+  property var voices: ({})
+  property string voiceNote: ""
+  // Piper reads the preference on the next reply. This does not touch
+  // the live input, wake detector, speaker binding or test tone.
+  readonly property bool canPickVoice: configured && current && !!voiceState.review?.local
+    && !voiceState.review?.busy && !voiceState.presentation && !busy && !voiceWorker.running
+    && (voiceState.status === "idle" || voiceState.status === "standby")
+  function voiceAction(action, name) {
+    if (voiceWorker.running || !visible || !voiceState.review?.local) return
+    if (action !== "list" && !canPickVoice) return
+    const path = decodeURIComponent(Qt.resolvedUrl("native/voices.py").toString().replace(/^file:\/\//, ""))
+    voiceWorker.command = ["/usr/bin/python3", "-B", path, action, name]
+    voiceNote = action === "download" ? "Downloading and verifying…" : "Checking…"
+    voiceWorker.running = true
+  }
+  Process {
+    id: voiceWorker
+    stdout: SplitParser {
+      onRead: line => {
+        try {
+          const result = JSON.parse(line)
+          if (result.ok) {
+            root.voices = result
+            root.voiceNote = "Download, then choose Use for the next reply."
+          }
+        } catch (_) {}
+      }
+    }
+    onExited: (code, status) => {
+      if (code !== 0 || root.voiceNote.endsWith("…")) root.voiceNote = "Voice setup failed. Check files or connection."
+    }
+  }
   property bool opened: false
   property alias inputSelector: inputChoice
   property alias outputSelector: outputChoice
@@ -125,6 +158,8 @@ PanelWindow {
     }
     onActivated: index => root.choose(kind, index)
   }
+  onCurrentChanged: if (current && visible && !voices.ok) voiceAction("list", "default")
+  onVoiceStateChanged: if (visible && current && !voices.ok && voiceNote === "") voiceAction("list", "default")
   visible: false
   anchors {
     top: true
@@ -144,6 +179,7 @@ PanelWindow {
   onVisibleChanged: {
     if (visible) {
       opened = true;
+      voiceAction("list", "default");
       invoke("audio-devices");
       Qt.callLater(() => closeButton.forceActiveFocus());
     } else if (opened)
@@ -196,6 +232,36 @@ PanelWindow {
           wrapMode: Text.Wrap
           color: Commons.Color.notifications.text
           font.pixelSize: 13
+        }
+        Column {
+          visible: root.current && !!root.voiceState.review?.local
+          spacing: 6; width: parent.width
+          Text {
+            text: "Local reply voice · not GPT Live"
+            color: Commons.Color.notifications.text; font.bold: true; font.pixelSize: 14
+          }
+          Text {
+            width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12
+            color: Commons.Color.notifications.text
+            text: root.canPickVoice || voiceWorker.running ? "Optional Piper downloads from Hugging Face (~63 MB each). " + root.voiceNote
+              : root.voiceState.presentation ? "Show text in Voice controls to change the reply voice."
+              : "Finish the current voice activity to change the reply voice. Standby is fine."
+          }
+          Repeater {
+            model: [["default","Original voice"],["cori","Cori · UK · CC BY 4.0"],["ryan","Ryan · US · non-commercial"]]
+            delegate: ActionButton {
+              required property var modelData
+              objectName: "voice-" + keyName
+              readonly property string keyName: modelData[0]
+              readonly property bool installedHere: (root.voices.installed || []).includes(keyName)
+              readonly property bool chosen: root.voices.active === keyName
+              width: parent.width
+              text: (chosen ? "✓  " : installedHere ? "Use  " : "Download  ") + modelData[1]
+              enabled: !!root.voices.ok && !chosen && (installedHere || keyName !== "default")
+                       && root.canPickVoice
+              onClicked: root.voiceAction(installedHere ? "select" : "download", keyName)
+            }
+          }
         }
         ActionButton {
           text: "Refresh devices"

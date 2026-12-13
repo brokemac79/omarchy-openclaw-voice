@@ -77,7 +77,8 @@ export async function launchEngine(config, session, { syntheticSilence = false,
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      throw new Error('Offer rejected.');
+      throw new VoiceError(response.status >= 500 && response.status < 600 ? 'offer_server_error'
+        : response.status >= 400 && response.status < 500 ? 'offer_rejected' : 'offer_failed');
     }
     const answer = await readSdpAnswer(response, signal);
     if (!closed && session.grant === grant) {

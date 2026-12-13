@@ -52,7 +52,10 @@ export async function createState(directory) {
       const user = active ? String(transcript.user || '').slice(-TRANSCRIPT_LIMIT) : '';
       const assistant = active ? String(transcript.assistant || '').slice(-TRANSCRIPT_LIMIT) : '';
       const next = { companionVersion: "0.7.0", status, text: caption, user, assistant,
-        review: { local: controls.review?.local === true, available: controls.review?.available === true, busy: controls.review?.busy === true,
+        review: { typed: controls.review?.typed === true, offline: controls.review?.offline === true,
+          missions: !controls.presentation && Array.isArray(controls.review?.missions) ? controls.review.missions.slice(0, 8)
+            .map(({ id, phase, text }) => ({ id: Number(id), phase: String(phase).slice(0, 16), text: String(text).slice(0, 100) })) : [],
+          local: controls.review?.local === true, available: controls.review?.available === true, busy: controls.review?.busy === true,
           phase: String(controls.review?.phase || '').slice(0, 24) },
         presentation: controls.presentation === true,
         wakeAvailable: controls.wakeAvailable === true,
@@ -87,6 +90,12 @@ export async function createState(directory) {
         additionalUnknown: controls.additionalUnknown === true,
         startupStage: typeof controls.startupStage === 'string' ? controls.startupStage.slice(0, 40) : null,
         errorCode: typeof controls.errorCode === 'string' ? controls.errorCode.slice(0, 40) : null,
+        lastFailure: !controls.presentation && controls.lastFailure ? {
+          code: String(controls.lastFailure.code || '').slice(0, 40),
+          stage: String(controls.lastFailure.stage || '').slice(0, 40),
+          message: String(controls.lastFailure.message || '').slice(0, 120),
+          recovery: String(controls.lastFailure.recovery || '').slice(0, 240),
+        } : null,
         recoveryAction: String(controls.recoveryAction || '').slice(0, 240),
         answer: { text: answerPrefix(controls.answer?.text),
           truncated: controls.answer?.truncated === true

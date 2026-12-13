@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Default companion wizard with separate preview, pinned apply and explicit start.
+- Command Centre with typed drafts, editable document context, preset suggestions,
+  shortcut profiles and opt-in reminders for reviewed briefings.
+- Background Missions track chat replies, not execution. Optional generic
+  notifications. Experimental sandboxed GGUF answer mode without agent tools.
+
 - Make the icon and launcher arm local Standby when wake is enabled; require
   detection before Talk and stop on a repeated click during startup or either mode.
 

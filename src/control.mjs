@@ -44,8 +44,8 @@ export async function listenControl(runtime, dispatch) {
         void (async () => {
           try {
             const data = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
-            const result = await dispatch(data?.command, { channel: ['review-inline', 'local-assistant'].includes(data?.command) ? socket : undefined, invokedAtMs: data?.invokedAtMs, destinationId: data?.destinationId,
-              deviceKind: data?.deviceKind, deviceId: data?.deviceId, holdToken: data?.holdToken });
+            const result = await dispatch(data?.command, { channel: ['mission-follow', 'mission-speak', 'review-inline', 'local-assistant', 'typed-inline', 'spoken-briefing', 'offline-assistant'].includes(data?.command) ? socket : undefined, invokedAtMs: data?.invokedAtMs, destinationId: data?.destinationId,
+              missionToken: data?.missionToken, deviceKind: data?.deviceKind, deviceId: data?.deviceId, holdToken: data?.holdToken });
             socket.end(JSON.stringify({ ok: true, ...result }) + '\n');
           } catch { socket.end(JSON.stringify({ ok: false, error: 'Voice command failed. Check connection and voice configuration.' }) + '\n'); }
         })();

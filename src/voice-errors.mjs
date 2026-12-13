@@ -25,6 +25,8 @@ const errors = {
   audio_setup_failed: ['Could not prepare audio', 'Check the selected microphone, speakers and audio permissions, then try again.'],
   audio_transport_failed: ['Audio connection failed', 'Check the network and selected audio devices, then start voice again.'],
   audio_setup_timeout: ['Audio preparation timed out', 'Check audio devices and Gateway/provider readiness, then try again.'],
+  offer_server_error: ['Gateway could not connect live audio (HTTP 5xx)', 'Wait a moment and retry Talk. If it repeats, check Gateway and voice provider availability.'],
+  offer_rejected: ['Gateway rejected the audio connection (HTTP 4xx)', 'Check Gateway access and compatibility. Start a fresh Talk session.'],
   offer_failed: ['Voice connection exchange failed', 'Check Gateway/provider availability and network access, then try again.'],
   offer_timeout: ['Voice connection exchange timed out', 'Check the network and Gateway/provider availability, then try again.'],
   provider_session_error: ['Voice session failed', 'Check Gateway voice/provider readiness, then start voice again.'],
