@@ -19,6 +19,19 @@ sessions disarm audio and hide text. Unlock does not restart audio. This is
 not instantaneous and depends on the locker updating logind. Manual units
 must set `OPENCLAW_VOICE_LOCK_GUARD=1` for this protection.
 
+**Dictate & Review** (#31) is a separate, opt-in local text draft, not a Talk
+session. Merge `"dictation": {"provider":"voxtype","model":"base.en"}` into
+the companion config.json and restart the companion. Requires a running,
+idle standard companion with lock guard, visible text, a resolved session ID,
+Wayland, PyGObject/GTK4, GStreamer App, bubblewrap and Voxtype with an installed
+Whisper model (tiny.en, base.en or small.en). Only Voxtype is qualified so far.
+Missing prerequisites can disable the action; decoder failure never falls back
+to cloud or paste. Open from controls or `openclaw-voice review`. Press Record,
+then Finish (30s limit). Correct the draft, check the destination and explicitly
+Send to OpenClaw, or Discard. To change destination discard first. Check replies
+in that chat. Acceptance does not prove completion. Never automatically resend
+an unknown result. D = draft, ● = recording during review.
+
 Streaming Talk cannot guarantee draft review (#31); setting `reviewBeforeSend`
 to true refuses startup rather than transmitting before confirmation. See
 [request limits](docs/ACTION-PROGRESS.md) and [scope testing](docs/PERMISSIONS.md).

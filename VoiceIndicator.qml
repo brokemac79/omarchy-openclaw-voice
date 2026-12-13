@@ -29,18 +29,18 @@ BarWidget {
   readonly property string controlPath: Instance.controlPath(voiceInstance, voiceControl, Quickshell.env("HOME"))
   readonly property bool configured: voiceBasename !== "" && controlPath !== ""
   function toggleVoice() {
-    if (control.running && ["toggle", "talk-timed", "standby-conversation"].includes(control.operation) || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
+    if (control.running && ["review", "toggle", "talk-timed", "standby-conversation"].includes(control.operation) || controlsState.review?.busy || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
     else runControl("toggle")
   }
   function runControl(command) {
     if (command === "stop") {
       if (configured && !voiceStop.running) {
-        if (control.running && ["toggle", "talk-timed", "standby-conversation"].includes(control.operation)) control.running = false
+        if (control.running && ["review", "toggle", "talk-timed", "standby-conversation"].includes(control.operation)) control.running = false
         voiceStop.running = true
       }
       return
     }
-    if (!configured || voiceStop.running || control.running || !["hide-text", "show-text", "talk-timed", "standby-conversation", "toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
+    if (!configured || voiceStop.running || control.running || !["review", "hide-text", "show-text", "talk-timed", "standby-conversation", "toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
     control.operation = command
     control.destinationId = ""
     control.running = true
@@ -191,6 +191,7 @@ BarWidget {
   property real updatedAt: 0
   readonly property string activationState: voiceStop.running ? "Stopping" : updatedAt === 0 || status === "stopped" ? "Unknown"
     : controlsState.callRequested && controlsState.inputMuted ? "Input muted · capture open"
+    : status === "review" ? (controlsState.review?.phase === "recording" ? "Local recording" : "Draft")
     : status === "checking" ? "Local audio check" : status === "input-muted" ? "Input muted"
     : status === "standby" ? "Standby" : status === "preparing" ? "Preparing voice" : status === "connecting" ? "Connecting" : status === "stopping" ? "Stopping"
     : ["listening", "thinking", "acting", "confirm"].includes(status) ? "Talk"
@@ -303,7 +304,7 @@ BarWidget {
     anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
     width: Math.min(implicitWidth, root.width)
     bar: root.bar
-    active: root.status === "listening" || root.status === "thinking"
+    active: root.status === "review" || root.status === "listening" || root.status === "thinking"
              || root.status === "acting" || root.status === "confirm"
              || root.status === "input-muted" || root.status === "checking" || root.status === "standby" || root.status === "preparing" || root.status === "connecting" || root.status === "stopping"
     // Omarchy sizes tooltips to unwrapped text. Bound each line using its font
@@ -331,6 +332,7 @@ BarWidget {
         anchors.centerIn: parent
         visible: text !== ""
         text: voiceStop.running ? "…" : root.activationState === "Unknown" ? "?"
+          : root.status === "review" ? (root.controlsState.review?.phase === "recording" ? "●" : "D")
           : root.status === "standby" ? "L" : root.controlsState.callRequested
           ? (root.controlsState.inputMuted ? "M" : "●") : ""
         font.bold: true

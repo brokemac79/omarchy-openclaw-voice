@@ -7,9 +7,9 @@ import { WakeReturn } from './wake-return.mjs';
 // Serializes microphone ownership across startup, cancellation and replacement.
 export class EngineOwner {
   constructor({ session, launch, launchWake, native, wakePhrase, now = monotonicNow, singleRequestBoundary = false,
-    getDestination = () => ({}), getAudio = () => ({}), getHold = () => ({}), onStopped = () => {},
+    getReview = () => ({}), getDestination = () => ({}), getAudio = () => ({}), getHold = () => ({}), onStopped = () => {},
     wakeMaximumSeconds = 600, wakeInactivitySeconds = 30, canReturnToWake = () => true }) {
-    Object.assign(this, { session, launch, launchWake, native, wakePhrase, now, getDestination, getAudio, getHold, onStopped, canReturnToWake });
+    Object.assign(this, { session, launch, launchWake, native, wakePhrase, now, getReview, getDestination, getAudio, getHold, onStopped, canReturnToWake });
     this.wakeMaximumSeconds = wakeMaximumSeconds;
     this.wakeReturn = new WakeReturn({ seconds: wakeInactivitySeconds, now });
     this.singleRequestBoundary = singleRequestBoundary;
@@ -254,7 +254,7 @@ export class EngineOwner {
     this.render();
   }
   controls() {
-    return { presentation: this.presentation, wakeAvailable: !!this.launchWake, callRequested: this.requested, inputMuted: this.muteConfirmed,
+    return { review: this.getReview(), presentation: this.presentation, wakeAvailable: !!this.launchWake, callRequested: this.requested, inputMuted: this.muteConfirmed,
       inputMuteRequested: this.muted, speechQuiet: this.outputMuteConfirmed,
       speechQuietRequested: this.outputMuted, workStatus: 'unknown',
       cancelAvailable: false, lastResult: this.lastResult,
@@ -322,6 +322,12 @@ export class EngineOwner {
     }
   }
   render() {
+    const review = this.getReview();
+    if (review.busy) {
+      this.native.set('review', review.phase === 'recording' ? 'Local recording · End voice to discard'
+        : 'Local draft · Not live Talk', {}, this.controls());
+      return;
+    }
     const audio = this.getAudio();
     if (audio.releaseUnconfirmed || ['starting', 'checking', 'stopping'].includes(audio.check?.phase)) {
       this.native.set(audio.releaseUnconfirmed ? 'error' : 'checking', audio.releaseUnconfirmed

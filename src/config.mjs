@@ -91,6 +91,10 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   if (options.scopeProfile === 'restricted' && instance.name === 'default') {
     throw new Error('Use a separately paired test instance for restricted voice scopes.');
   }
+  if (options.dictation !== undefined && (options.dictation?.provider !== 'voxtype'
+      || !['tiny.en', 'base.en', 'small.en'].includes(options.dictation.model ?? 'base.en'))) {
+    throw new Error('Choose voxtype and an installed local English model for dictation.');
+  }
   const wakeMaximumSeconds = options.wake?.maximumSeconds ?? 600;
   if (!Number.isSafeInteger(wakeMaximumSeconds) || wakeMaximumSeconds < 30 || wakeMaximumSeconds > 3600) {
     throw new Error('wake.maximumSeconds must be 30–3600 whole seconds.');
@@ -98,6 +102,7 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   const wakeInactivitySeconds = inactivitySeconds(options.wake?.inactivitySeconds);
   return {
     instance,
+    dictation: options.dictation,
     restricted: options.scopeProfile === 'restricted',
     ...resolveGateway(openclaw, env),
     sdk: options.gatewaySdk || join(home, '.local/share/openclaw-node/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js'),

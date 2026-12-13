@@ -38,6 +38,10 @@ PanelWindow {
     if (command === "setup-check") { checkSetup(); return true }
     if (command === "mute" && (!inCall || inputPending)) return false
     if (["quiet", "resume-speech"].includes(command) && (!inCall || outputPending)) return false
+    if (command === "review") {
+      if (!canActivate || !voiceState.review?.available) return false
+      execute(command); return true
+    }
     if (["talk-timed", "standby-conversation"].includes(command)) {
       if (!canActivate || (command === "standby-conversation" && !voiceState.wakeAvailable)) return false
       execute(command); return true
@@ -121,6 +125,7 @@ PanelWindow {
               {label: root.voiceState.presentation ? "Show future text" : "Hide & clear text",
                command: root.voiceState.presentation ? "show-text" : "hide-text",
                available: root.current && (!root.voiceState.presentation || root.voiceState.status === "idle")},
+              {label: "Dictate & Review", command: "review", available: root.canActivate && !!root.voiceState.review?.available},
               {label: "Check setup", command: "setup-check", available: true},
               {label: "Cancel request", command: "cancel-request", available: false},
               {label: "End voice", command: "stop", available: true},
@@ -141,6 +146,14 @@ PanelWindow {
               MouseArea { anchors.fill: parent; onClicked: root.invoke(parent.modelData.command) }
             }
           }
+        }
+        Text {
+          width: parent.width
+          visible: root.current && text !== ""
+          text: ({accepted:"Gateway accepted draft · completion unknown", unknown:"Delivery unknown · check before retrying",
+            discarded:"Draft discarded", failed:"Draft unavailable · nothing sent"})[root.voiceState.review?.phase] || ""
+          textFormat: Text.PlainText; wrapMode: Text.WordWrap
+          color: Commons.Color.notifications.text; font.pixelSize: 12
         }
         Text {
           width: parent.width

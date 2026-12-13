@@ -24,6 +24,14 @@ been established as a least-privilege set; see [the source audit](docs/PERMISSIO
 account, paired device store and gateway as trusted administrative access.
 Unix permissions are not a defence against an attacker who controls that user.
 
+Optional Dictate & Review uses local PCM in process memory and a private
+tmpfs in an isolated Voxtype decoder, not Talk, focus paste or a clipboard
+bridge. The editor is an ordinary desktop window, not protected from screen
+capture or a compromised desktop. Stop, lock detection, disconnection and
+the five-minute editor deadline invalidate unsent drafts. Only explicit Send
+submits the edited text via chat.send with an expected session ID. Normal
+chat retention applies. Stop cannot undo an already dispatched request.
+
 The app starts audio only on explicit invocation, releases media on Stop and
 disconnect, and does not reconnect a microphone automatically. It requests only
 audio. Captions are rendered as plain text. Current captions and levels are
