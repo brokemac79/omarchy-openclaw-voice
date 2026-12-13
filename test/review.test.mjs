@@ -72,3 +72,80 @@ test('ambiguous delivery is never replayed', async () => {
   assert.equal(review.phase, 'unknown');
   assert.equal(attempts, 1);
 });
+
+import { EventEmitter } from 'node:events';
+import { replyFor } from '../src/local-reply.mjs';
+
+function localFixture(playback) {
+  const channel = Object.assign(new EventEmitter(), { setTimeout() {}, write() {} });
+  const spoken = [];
+  const { review, row } = fixture({
+    audio: { forVoice: async inputOnly => {
+      assert.equal(inputOnly, false);
+      return { inputDevice: 'fixture', outputDevice: 'speaker' };
+    } },
+    playback: playback ?? (async (text, device) => spoken.push([text, device])),
+  });
+  const event = (runId, patch = {}) => review.reply.accept({ event: 'chat', payload: {
+    runId, sessionKey: row.binding.sessionKey, state: 'final',
+    message: { role: 'assistant', content: [{type:'thinking', text:'hidden'}, {type:'text', text:'Final answer'}] },
+    ...patch,
+  } });
+  return { review, row, channel, spoken, event };
+}
+
+test('local mode reads only one matching final, including a final preceding acknowledgement', async () => {
+  const { review, channel, spoken, event } = localFixture();
+  review.rpc = async (_, {idempotencyKey: id}) => {
+    event('other');
+    event(id, { sessionKey: 'other' });
+    event(id, { state: 'delta' });
+    event(id);
+    event(id);
+    assert.equal(spoken.length, 0);
+    return { status:'started', runId:id };
+  };
+  review.start(channel, true);
+  await review.pending;
+  assert.equal(review.phase, 'spoken');
+  assert.deepEqual(spoken, [['Final answer', 'speaker']]);
+});
+
+test('closed panel, replaced session, failed run or rejected ack never speak', async () => {
+  for (const reason of ['closed','changed','error','mismatch','tool']) {
+    const { review, row, channel, spoken, event } = localFixture();
+    review.rpc = async (_, {idempotencyKey: id}) => {
+      if (reason === 'closed') channel.emit('close');
+      if (reason === 'changed') row.sessionId = 'different';
+      event(id, reason === 'error' ? { state:'error' } : reason === 'tool' ? { message:{role:'tool',content:'not a reply'} } : {});
+      return { status:'started', runId:reason === 'mismatch' ? 'other' : id };
+    };
+    review.start(channel, true);
+    await review.pending;
+    assert.equal(spoken.length, 0);
+  }
+});
+
+test('Stop waits for playback release and prevents repeat playback', async () => {
+  const ready = Promise.withResolvers();
+  const { review, channel, event } = localFixture(async (_, device, signal) => {
+    ready.resolve();
+    await new Promise(resolve => signal.addEventListener('abort', resolve, {once:true}));
+    signal.throwIfAborted();
+  });
+  review.rpc = async (_, {idempotencyKey: id}) => {
+    event(id);
+    return { status:'started', runId:id };
+  };
+  review.start(channel, true);
+  await ready.promise;
+  await review.cancel();
+  await review.pending;
+  assert.equal(review.phase, 'quiet');
+  assert.equal(review.busy, false);
+});
+
+test('no matched assistant reply times out silently', async () => {
+  const wait = replyFor('run','key','id',new AbortController().signal,5);
+  assert.equal(await wait.promise, '');
+});

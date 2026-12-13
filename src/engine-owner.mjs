@@ -325,7 +325,9 @@ export class EngineOwner {
     const review = this.getReview();
     if (review.busy) {
       this.native.set('review', review.phase === 'recording' ? 'Local recording · End voice to discard'
-        : 'Local draft · Not live Talk', {}, this.controls());
+        : review.phase === 'waiting' ? 'Waiting for text reply · Microphone off'
+          : review.phase === 'speaking' ? 'Local speech · Microphone off'
+            : 'Local draft · Not live Talk', {}, this.controls());
       return;
     }
     const audio = this.getAudio();

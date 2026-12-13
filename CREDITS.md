@@ -63,6 +63,12 @@ This is an independent integration, without an endorsement from OMA, OpenClaw,
 Omarchy or OpenAI. It is maintained as a separate repository so development can
 remain private until a deliberate public release.
 
+Optional local reply synthesis calls separately installed
+[Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL) and a user-provided
+voice. Consult the chosen model card for its separate license, for example
+[Alba](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/alba/medium).
+Neither software nor models are redistributed here.
+
 The optional wake adapter calls separately installed
 [openWakeWord](https://github.com/dscripka/openWakeWord) by David Scripka and
 contributors (Apache-2.0) through its public Python API. No upstream code or

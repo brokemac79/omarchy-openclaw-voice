@@ -24,6 +24,13 @@ been established as a least-privilege set; see [the source audit](docs/PERMISSIO
 account, paired device store and gateway as trusted administrative access.
 Unix permissions are not a defence against an attacker who controls that user.
 
+Local Voice Assistant speaks the selected session's matching final assistant
+text aloud (up to 600 characters; two-minute reply wait). This can disclose
+sensitive replies to bystanders. No history lookup, tool audio or fallback
+to cloud speech is used. Piper runs with no network in a separate namespace.
+Stop and closing the panel interrupt playback, not submitted work. Text
+submission and normal agent retention are the same as Dictate & Review.
+
 Optional Dictate & Review uses local PCM in process memory and a private
 tmpfs in an isolated Voxtype or Superwhisper Offline Lite decoder, not Talk, focus paste or a clipboard
 bridge. Superwhisper uses a new temporary home and history for each draft,

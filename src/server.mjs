@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { speak } from './local-reply.mjs';
 import { Review, canReview } from './review.mjs';
 import { lockGuard } from './lock-guard.mjs';
 import { setupReport } from './setup-report.mjs';
@@ -43,13 +46,14 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
     await review.cancel();
     if (command !== 'hide-text') return status();
   }
-  const activation = ['review-inline', 'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
+  const activation = ['local-assistant', 'review-inline', 'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
   if (activation && (review?.busy || guard?.blocked || owner.phase === 'stopping' || invocation.invokedAtMs <= stoppedAt)) {
     return { ...status(), startFailure: failureDetails(new VoiceError('activation_blocked')) };
   }
   switch (command) {
+    case 'local-assistant':
     case 'review-inline':
-      if (!invocation.channel || !destinations.selected()?.sessionId || !review?.start(invocation.channel)) throw Error('Review unavailable');
+      if (!invocation.channel || !destinations.selected()?.sessionId || !review?.start(invocation.channel, command === 'local-assistant')) throw Error('Review unavailable');
       await review.pending;
       return { outcome: review.phase };
     case 'review':
@@ -171,6 +175,7 @@ const client = new GatewayClient({
     if (!shuttingDown && (owner.requested || owner.standby || !owner.failure)) void owner.fail(new VoiceError('gateway_disconnected'));
   },
   onEvent: event => {
+    review?.reply?.accept(event);
     if (event.event !== 'talk.event' || !session.grant || event.payload?.voiceSessionId !== session.grant.voiceSessionId) return;
     const talk = event.payload.talkEvent;
     if (!talk) return;
@@ -210,7 +215,7 @@ audio = new AudioDevices({ path: config.audioSelectionPath, inputDevice: config.
 await audio.load();
 owner = new EngineOwner({ session, native,
   getReview: () => ({ available: !!review && !!destinations.selected()?.sessionId && !guard?.blocked && !owner?.presentation,
-    busy: review?.busy, phase: review?.phase }),
+    local: !!review?.playback, busy: review?.busy, phase: review?.phase }),
   wakeInactivitySeconds: config.wake?.inactivitySeconds ?? 30,
   wakeMaximumSeconds: config.wake?.maximumSeconds,
   canReturnToWake: () => !guard?.blocked && connected && !shuttingDown && !audio.occupied && !destinations.switching
@@ -244,7 +249,10 @@ if (process.env.OPENCLAW_VOICE_LOCK_GUARD === '1') {
 }
 if (config.dictation && guard && !config.restricted && !syntheticSilence
     && await canReview(config.dictation.model ?? 'base.en')) {
-  review = new Review({ destinations, audio, rpc, model: config.dictation.model ?? 'base.en',
+  const voiceRoot = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'openclaw-voice-models/piper');
+  const installed = config.localAssistant && ['runtime/bin/python', 'voice.onnx', 'voice.onnx.json']
+    .every(name => existsSync(join(voiceRoot, name)));
+  review = new Review({ destinations, audio, rpc, playback: installed ? speak : undefined, model: config.dictation.model ?? 'base.en',
     allowed: () => connected && !guard.blocked && !shuttingDown && !audio.occupied && !destinations.switching
       && !owner.requested && !owner.standby && !owner.standbyStarting && !owner.presentation
       && !owner.reviewRequired && !owner.mediaFault && owner.phase === 'idle'

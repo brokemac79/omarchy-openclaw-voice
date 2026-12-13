@@ -21,6 +21,7 @@ PanelWindow {
   property string report: ""
   visible: false
   property string reviewPath: ""
+  property bool localMode: false
   property string draftPhase: ""
   property string draftTarget: ""
   property string decoderName: "Local dictation"
@@ -57,7 +58,7 @@ PanelWindow {
     id: draftSocket
     path: root.reviewPath
     onConnectionStateChanged: {
-      if (connected && root.draftPhase === "connecting") root.transmit({command:"review-inline"})
+      if (connected && root.draftPhase === "connecting") root.transmit({command:root.localMode ? "local-assistant" : "review-inline"})
       else if (!connected && root.drafting) {
         root.draftNote = root.draftPhase === "sending" ? "Check chat before retrying" : "Draft closed"
         root.discard()
@@ -72,7 +73,7 @@ PanelWindow {
             root.draftTarget = msg.destination
             root.decoderName = msg.model === "offline_lite" ? "Superwhisper Offline Lite" : "Voxtype Whisper"
           }
-          if (["ready","recording","processing","editing"].includes(msg.phase)) {
+          if (["ready","recording","processing","editing","waiting","speaking"].includes(msg.phase)) {
             root.draftPhase = msg.phase
             if (msg.phase === "editing") {
               editor.item.text = msg.text
@@ -106,9 +107,11 @@ PanelWindow {
     if (command === "setup-check") { checkSetup(); return true }
     if (command === "mute" && (!inCall || inputPending)) return false
     if (["quiet", "resume-speech"].includes(command) && (!inCall || outputPending)) return false
-    if (command === "review") {
+    if (command === "review" || command === "local-assistant") {
+      if (command === "local-assistant" && !voiceState.review?.local) return false
       if (!canActivate || !voiceState.review?.available) return false
       if (drafting || !reviewPath) return false
+      localMode = command === "local-assistant"
       draftNote = ""
       viewport.contentY = 0
       draftPhase = "connecting"
@@ -152,7 +155,7 @@ PanelWindow {
         Column {
           visible: root.drafting
           width: parent.width; spacing: 10
-          Text { text: "Dictate & Review"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
+          Text { text: root.localMode ? "Local Voice Assistant" : "Dictate & Review"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
           Text {
             width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
             text: "To: " + root.draftTarget
@@ -162,8 +165,14 @@ PanelWindow {
             width: parent.width; wrapMode: Text.Wrap
             text: ({connecting:"Preparing…",ready:root.decoderName + " · Microphone off",starting:"Starting…",
               recording:"Recording locally · 30 seconds max", finishing:"Finishing…", processing:"Microphone off · Transcribing…",
-              editing:root.validText ? "Edit before sending" : "Enter 1–4000 characters",sending:"Checking destination…"})[root.draftPhase] || ""
+              editing:root.validText ? "Edit before sending" : "Enter 1–4000 characters",sending:"Checking destination…",waiting:"Sent · Waiting for reply…",speaking:"Reading reply aloud…"})[root.draftPhase] || ""
             color: Commons.Color.notifications.text; font.pixelSize: 13
+          }
+          Text {
+            visible: root.localMode
+            width: parent.width; wrapMode: Text.Wrap
+            text: "Only text goes to OpenClaw. The reply plays aloud on this device."
+            color: Commons.Color.notifications.text; font.pixelSize: 12
           }
           Flickable {
             id: textViewport
@@ -196,12 +205,12 @@ PanelWindow {
                 required property string modelData
                 readonly property bool primary: modelData === "primary"
                 width: 154; height: 44; radius: 7
-                enabled: primary ? (["ready","recording"].includes(root.draftPhase) || (root.draftPhase === "editing" && root.validText)) : root.draftPhase !== "sending"
+                enabled: primary ? (["ready","recording"].includes(root.draftPhase) || (root.draftPhase === "editing" && root.validText)) : (root.localMode || root.draftPhase !== "sending")
                 opacity: enabled ? 1 : 0.5
                 color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.text
                 Text {
                   id: actionText; anchors.centerIn: parent
-                  text: parent.primary ? ({ready:"Record",recording:"Finish",editing:"Send"})[root.draftPhase] || "…" : "Discard"
+                  text: parent.primary ? ({ready:"Record",recording:"Finish",editing:"Send"})[root.draftPhase] || "…" : (["waiting","speaking","sending"].includes(root.draftPhase) ? "Stop reply" : "Discard")
                   color: Commons.Color.notifications.text; font.pixelSize: 14
                 }
                 Accessible.role: Accessible.Button; Accessible.name: actionText.text
@@ -236,6 +245,17 @@ PanelWindow {
           Accessible.role: Accessible.Button; Accessible.name: "Dictate & Review"
           Accessible.onPressAction: root.invoke("review")
           MouseArea { objectName: "reviewHit"; anchors.fill: parent; onClicked: root.invoke("review") }
+        }
+        Rectangle {
+          visible: root.voiceState.review?.local === true
+          width: parent.width; height: 44; radius: 7
+          enabled: root.configured && !root.busy && root.canActivate && !!root.voiceState.review?.available
+          opacity: enabled ? 1 : 0.55
+          color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.border
+          Text { anchors.centerIn: parent; text: "Local Voice Assistant"; color: Commons.Color.notifications.text; font.pixelSize: 14 }
+          Accessible.role: Accessible.Button; Accessible.name: "Local Voice Assistant"
+          Accessible.onPressAction: root.invoke("local-assistant")
+          MouseArea { anchors.fill: parent; onClicked: root.invoke("local-assistant") }
         }
         Rectangle {
           width: 154; height: 44; radius: 7
@@ -309,7 +329,8 @@ PanelWindow {
         Text {
           width: parent.width
           visible: root.current && text !== ""
-          text: ({accepted:"Gateway accepted draft · completion unknown", unknown:"Delivery unknown · check before retrying",
+          text: ({spoken:"Reply played · full answer in chat", quiet:"Reply stopped · check chat for work status",
+            noReply:"No spoken reply · check chat before retrying", accepted:"Gateway accepted draft · completion unknown", unknown:"Delivery unknown · check before retrying",
             discarded:"Draft discarded", failed:"Draft unavailable · nothing sent"})[root.voiceState.review?.phase] || ""
           textFormat: Text.PlainText; wrapMode: Text.WordWrap
           color: Commons.Color.notifications.text; font.pixelSize: 12

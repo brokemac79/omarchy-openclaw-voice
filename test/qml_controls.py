@@ -87,7 +87,7 @@ ShellRoot {
       panel.busy = false;
       if (!panel.invoke("setup-check")) failures++;
     } else if (index === 4) {
-      panel.voiceState = ({status:"idle", companionVersion:"0.7.0", review:{available:true}});
+      panel.voiceState = ({status:"idle", companionVersion:"0.7.0", review:{available:true,local:true}});
       const button = indicator.children.find(child => child.tooltipText !== undefined);
       button.triggerPress(Qt.RightButton);
       if (panel.visible) failures++;
@@ -122,7 +122,7 @@ ShellRoot {
       }
       lookup(panel.contentItem, "primary").clicked(null);
     } else if (index === 9) {
-      if (panel.drafting || !panel.invoke("review")) failures++;
+      if (panel.drafting || !panel.invoke("local-assistant")) failures++;
     } else if (index === 10) {
       if (panel.draftPhase !== "ready") failures++;
       panel.visible = false;
@@ -142,7 +142,7 @@ ShellRoot {
         commands = [json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
         server.close()
         if received != [{'command': 'review-inline'}, {'action': 'record'}, {'action': 'finish'},
-                         {'action': 'send', 'text': 'Corrected'}, {'command': 'review-inline'}, 'closed']:
+                         {'action': 'send', 'text': 'Corrected'}, {'command': 'local-assistant'}, 'closed']:
             print(output)
             raise SystemExit('Inline review proof failed: ' + repr(received))
         if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check']]

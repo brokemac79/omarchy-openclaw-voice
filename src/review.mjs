@@ -1,3 +1,4 @@
+import { replyFor } from './local-reply.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -85,16 +86,18 @@ export function editor(settings, signal, progress, channel) {
 }
 
 export class Review {
-  constructor({ destinations, audio, rpc, allowed, render, model, edit = editor }) {
-    Object.assign(this, { destinations, audio, rpc, allowed, render, model, edit });
+  constructor({ destinations, audio, rpc, allowed, render, model, playback, edit = editor }) {
+    Object.assign(this, { destinations, audio, rpc, allowed, render, model, playback, edit });
   }
   get busy() { return !!this.controller; }
   async cancel() {
     this.controller?.abort();
     // Discovery and send can still be pending, but neither owns a microphone.
+    await this.speaking?.catch(() => {});
     await this.editing?.catch(() => {});
   }
-  start(channel) {
+  start(channel, local = false) {
+    if (local && (!channel || !this.playback)) return false;
     if (this.busy || !this.allowed()) return false;
     this.controller = new AbortController();
     this.phase = 'ready';
@@ -102,7 +105,9 @@ export class Review {
     const discard = () => controller.abort();
     channel?.setTimeout(310000);
     channel?.once('close', discard);
-    this.pending = this.run(controller.signal, channel).finally(() => {
+    this.pending = this.run(controller.signal, channel, local).finally(() => {
+      this.reply?.cancel();
+      this.reply = this.speaking = null;
       channel?.off('close', discard);
       this.editing = null;
       this.audio.binding = null;
@@ -112,7 +117,7 @@ export class Review {
     this.render();
     return true;
   }
-  async run(signal, channel) {
+  async run(signal, channel, local) {
     let sent = false;
     const check = () => {
       signal.throwIfAborted();
@@ -123,7 +128,8 @@ export class Review {
     };
     try {
       const pinned = check(), target = this.destinations.selected();
-      const { inputDevice } = await this.audio.forVoice(true);
+      const { inputDevice, outputDevice } = await this.audio.forVoice(!local);
+      if (local && !outputDevice) throw Error('Output unavailable');
       if (check() !== pinned) throw Error('Destination changed');
       this.editing = this.edit({ inputDevice, model: this.model,
         destination: [target.agent, target.label, target.target].join(' · ') }, signal,
@@ -137,10 +143,28 @@ export class Review {
       await this.destinations.refresh();
       if (check() !== pinned) throw Error('Destination changed');
       const idempotencyKey = randomUUID();
+      if (local) this.reply = replyFor(idempotencyKey, target.binding.sessionKey, target.sessionId, signal);
       sent = true;
       const result = await this.rpc('chat.send', { sessionKey: target.binding.sessionKey,
         expectedSessionId: target.sessionId, idempotencyKey, message, deliver: false });
       this.phase = result?.runId && ['started','in_flight','queued'].includes(result.status) ? 'accepted' : 'unknown';
+      if (!local || this.phase !== 'accepted' || result.runId !== idempotencyKey) return;
+      const update = phase => {
+        if (check() !== pinned || channel.destroyed) throw Error('Session changed');
+        this.phase = phase;
+        this.render();
+        channel.write(JSON.stringify({ phase }) + '\n');
+      };
+      try {
+        update('waiting');
+        const text = await this.reply.promise;
+        if (!text) { this.phase = signal.aborted ? 'quiet' : 'noReply'; return; }
+        await this.destinations.refresh();
+        update('speaking');
+        this.speaking = this.playback(text, outputDevice, signal);
+        await this.speaking;
+        this.phase = 'spoken';
+      } catch { this.phase = signal.aborted ? 'quiet' : 'noReply'; }
     } catch {
       this.phase = sent ? 'unknown' : signal.aborted ? 'discarded' : 'failed';
     }

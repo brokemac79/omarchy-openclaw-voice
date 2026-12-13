@@ -19,6 +19,22 @@ sessions disarm audio and hide text. Unlock does not restart audio. This is
 not instantaneous and depends on the locker updating logind. Manual units
 must set `OPENCLAW_VOICE_LOCK_GUARD=1` for this protection.
 
+**Local Voice Assistant** (#33) is an optional, one-turn alternative to live Talk.
+Right-click → Local Voice Assistant → Record → Finish → edit → Send.
+Leave the panel open to hear the reply. Stop reply or close the panel to
+silence it; submitted work can still continue. Dictate & Review stays silent.
+Only audio processing is local: the selected OpenClaw agent receives text
+and may use remote services. Unmatched or late replies stay in chat.
+
+Enable with `"localAssistant": true` alongside a working dictation configuration.
+Install Piper separately (tested with piper-tts 1.8.0 in a uv Python 3.12
+virtual environment called `runtime` under the XDG data directory's
+`openclaw-voice-models/piper/`). Place a trusted 22050 Hz single-speaker
+model there as `voice.onnx` with its matching `voice.onnx.json`.
+Use system Python or a standard user uv Python installation. Run
+`python3 native/local_reply.py --check` to synthesize to a fake sink before
+restarting the companion. No speech runtime or voice model is bundled.
+
 **Dictate & Review** (#31) is a separate, opt-in local text draft, not a Talk
 session. Merge `"dictation": {"provider":"voxtype","model":"base.en"}` into
 the companion config.json and restart the companion. Requires a running,

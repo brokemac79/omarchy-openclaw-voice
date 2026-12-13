@@ -107,6 +107,7 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   return {
     instance,
     dictation: options.dictation,
+    localAssistant: options.localAssistant === true,
     restricted: options.scopeProfile === 'restricted',
     ...resolveGateway(openclaw, env),
     sdk: options.gatewaySdk || join(home, '.local/share/openclaw-node/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js'),
