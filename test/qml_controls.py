@@ -46,7 +46,8 @@ ShellRoot {
   Timer { interval: 400; running: true; repeat: true; onTriggered: {
     const panel = indicator.voiceControls;
     if (index === 0) {
-      panel.visible = true;
+      indicator.children.find(child => child.tooltipText !== undefined).triggerPress(Qt.RightButton);
+      if (!panel.visible) failures++;
       if (!panel.inCall || panel.invoke("cancel-request") || panel.invoke("toggle")) failures++;
       if (!panel.invoke("quiet")) failures++;
     } else if (index === 1) {
@@ -63,6 +64,25 @@ ShellRoot {
     } else if (index === 3) {
       panel.busy = false;
       if (!panel.invoke("setup-check")) failures++;
+    } else if (index === 4) {
+      panel.voiceState = ({status:"idle", companionVersion:"0.7.0", review:{available:true}});
+      const button = indicator.children.find(child => child.tooltipText !== undefined);
+      button.triggerPress(Qt.RightButton);
+      if (panel.visible) failures++;
+      button.triggerPress(Qt.RightButton);
+    } else if (index === 5) {
+      const find = (item, name) => {
+        if (item.objectName === name) return item;
+        for (let child of item.children) {
+          const found = find(child, name);
+          if (found) return found;
+        }
+        return null;
+      };
+      const review = find(panel.contentItem, "reviewButton");
+      const top = review.mapToItem(panel.contentItem, 0, 0).y;
+      if (!panel.visible || !review.visible || !review.enabled || top < 0 || top + review.height > 135) failures++;
+      find(review, "reviewHit").clicked(null);
     } else {
       if (!panel.report.includes("reachable") || panel.report.includes("fixture-secret")) failures++;
       panel.visible = false;
@@ -76,12 +96,12 @@ ShellRoot {
                                 capture_output=True, text=True, timeout=10)
         output = result.stdout + result.stderr
         commands = [json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
-        if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check']]
+        if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check'], ['review']]
                 or any(error in output for error in ('ReferenceError', 'TypeError', 'Failed to load configuration'))
                 or (capture and not Path(capture).is_file())):
             print(output)
             raise SystemExit('Voice controls QML proof failed: ' + repr(commands))
-        print('PASS real controls: independent literal commands, unavailable Cancel, stale-state refusal, safe End voice and panel fit.')
+        print('PASS right-click, visible review button and literal review dispatch; independent literal commands, unavailable Cancel, stale-state refusal, safe End voice and panel fit.')
 finally:
     if runtime.exists():
         shutil.rmtree(runtime)

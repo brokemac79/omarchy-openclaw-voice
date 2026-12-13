@@ -19,6 +19,7 @@ PanelWindow {
   signal checkSetup()
   property string report: ""
   visible: false
+  onVisibleChanged: if (visible) viewport.contentY = 0
   anchors { top: true; right: true }
   margins { top: 52; right: 18 }
   implicitWidth: 360
@@ -78,6 +79,23 @@ PanelWindow {
         spacing: 10
         Text { text: "Voice controls"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
         Rectangle {
+          id: reviewButton
+          objectName: "reviewButton"
+          width: parent.width; height: 44; radius: 7
+          enabled: root.configured && !root.busy && root.canActivate && !!root.voiceState.review?.available
+          opacity: enabled ? 1 : 0.55
+          color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.text
+          Text {
+            anchors.centerIn: parent
+            text: "Dictate & Review"
+            textFormat: Text.PlainText
+            color: Commons.Color.notifications.text; font.pixelSize: 14; font.bold: true
+          }
+          Accessible.role: Accessible.Button; Accessible.name: "Dictate & Review"
+          Accessible.onPressAction: root.invoke("review")
+          MouseArea { objectName: "reviewHit"; anchors.fill: parent; onClicked: root.invoke("review") }
+        }
+        Rectangle {
           width: 154; height: 44; radius: 7
           color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.border
           Text { anchors.centerIn: parent; text: "Hold to talk"; color: Commons.Color.notifications.text; font.pixelSize: 13 }
@@ -125,7 +143,6 @@ PanelWindow {
               {label: root.voiceState.presentation ? "Show future text" : "Hide & clear text",
                command: root.voiceState.presentation ? "show-text" : "hide-text",
                available: root.current && (!root.voiceState.presentation || root.voiceState.status === "idle")},
-              {label: "Dictate & Review", command: "review", available: root.canActivate && !!root.voiceState.review?.available},
               {label: "Check setup", command: "setup-check", available: true},
               {label: "Cancel request", command: "cancel-request", available: false},
               {label: "End voice", command: "stop", available: true},
