@@ -127,7 +127,8 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
     case 'setup-check': return setupReport({ connected, session, audio: audio.snapshot(),
       destination: destinations.snapshot().destination.state });
     case 'diagnostics': return { ...owner.readiness.snapshot(), ready: owner.active,
-      gatewayConnected: connected, errorCode: owner.failure?.code ?? null, startupStage: owner.startupStage };
+      gatewayConnected: connected, errorCode: owner.failure?.code ?? null, startupStage: owner.startupStage,
+      lastFailureCode: owner.lastFailure?.code ?? null, lastFailureStage: owner.lastFailure?.stage ?? null };
     case 'preflight':
       try {
         await destinations.refresh();

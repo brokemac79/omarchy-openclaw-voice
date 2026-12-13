@@ -92,11 +92,21 @@ ShellRoot {
       if (panel.invoke("quiet") || panel.invoke("mute")) failures++;
       panel.busy = true; if (!panel.invoke("stop")) failures++;
       panel.current = true;
-      panel.voiceState = ({callRequested:false, text:"Device pairing required", recoveryAction:"Approve this device in OpenClaw, then start voice again."});
+      panel.voiceState = ({lastFailure:{stage:"connection-exchange",code:"offer_server_error",message:"Fixture failure",recovery:"Retry later"},callRequested:false, text:"Device pairing required", recoveryAction:"Approve this device in OpenClaw, then start voice again."});
       if (panel.inCall || panel.invoke("quiet") || !panel.voiceState.recoveryAction) failures++;
       if (panel.implicitHeight > 620 || panel.implicitHeight < 200) failures++;
     } else if (index === 3) {
       panel.busy = false;
+      const findError = item => {
+        if (item.objectName === "lastVoiceError") return item;
+        for (const child of item.children) {
+          const value = findError(child);
+          if (value) return value;
+        }
+        return null;
+      };
+      const issue = findError(panel.contentItem);
+      if (!issue || !issue.visible || !issue.text.includes("offer_server_error") || !issue.text.includes("Retry later")) failures++;
       if (!panel.invoke("setup-check")) failures++;
     } else if (index === 4) {
       panel.voiceState = ({status:"idle", companionVersion:"0.7.0", review:{available:true,local:true,typed:true}});

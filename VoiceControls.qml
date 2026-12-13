@@ -432,6 +432,18 @@ PanelWindow {
           }
           VoiceButton { width: 80; height: 34; label: "Close"; onPressed: root.visible = false }
         }
+        Column {
+          width: parent.width; spacing: 6
+          readonly property var issue: root.current && !root.voiceState.presentation ? root.voiceState.lastFailure : null
+          visible: !!issue
+          Text {
+            objectName: "lastVoiceError"
+            text: parent.issue ? "Last voice error · " + parent.issue.stage + "\n" + parent.issue.message
+              + "\n" + parent.issue.recovery + "\nCode: " + parent.issue.code : ""
+            width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
+            font.pixelSize: 13; color: Commons.Color.notifications.text
+          }
+        }
         Rectangle {
           id: reviewButton
           objectName: "reviewButton"
@@ -751,7 +763,7 @@ PanelWindow {
         Row {
           spacing: 18
           Text {
-            visible: root.voiceState.reviewRequired === true || !!root.voiceState.lastResult || (root.voiceState.actionCards || []).length > 0 || root.voiceState.earlierUnknown > 0 || root.voiceState.additionalUnknown === true
+            visible: !!root.voiceState.lastFailure || root.voiceState.reviewRequired === true || !!root.voiceState.lastResult || (root.voiceState.actionCards || []).length > 0 || root.voiceState.earlierUnknown > 0 || root.voiceState.additionalUnknown === true
             text: "Dismiss results"; color: Commons.Color.notifications.text; font.pixelSize: 12
             Accessible.role: Accessible.Button; Accessible.name: text
             Accessible.onPressAction: root.invoke("dismiss-result")

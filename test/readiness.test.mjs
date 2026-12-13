@@ -134,3 +134,28 @@ test('diagnostics are bounded, monotonic and contain no speech, identifiers, end
   assert.equal(r.snapshot().invocationToReadyMs, 20);
   assert.equal(r.snapshot().requestToFirstReplyMs, null);
 });
+
+test('last failure survives reconnect and ordinary stop until dismissed, hidden or actually ready', async () => {
+  const f = fixture();
+  await f.owner.start();
+  f.owner.progress('offer-started');
+  await f.owner.fail(new VoiceError('gateway_disconnected'));
+  await f.owner.setGatewayConnected(true);
+  await f.owner.stop();
+  assert.equal(f.owner.controls().errorCode, null);
+  assert.equal(f.owner.controls().lastFailure.code, 'gateway_disconnected');
+  assert.equal(f.owner.controls().lastFailure.stage, 'connection-exchange');
+  assert.equal(f.launches(), 1);
+  await f.owner.start();
+  assert.ok(f.owner.controls().lastFailure);
+  f.owner.talk({type:'session.ready'});
+  f.owner.telemetry({active:true,captureReady:true,input:0,output:0});
+  assert.equal(f.owner.controls().lastFailure, null);
+  await f.owner.fail(Error('synthetic-secret'));
+  assert.doesNotMatch(JSON.stringify(f.owner.controls().lastFailure), /secret/);
+  f.owner.dismissResult();
+  assert.equal(f.owner.controls().lastFailure, null);
+  await f.owner.fail(new VoiceError('offer_server_error'));
+  f.owner.setPresentation(true);
+  assert.equal(f.owner.controls().lastFailure, null);
+});

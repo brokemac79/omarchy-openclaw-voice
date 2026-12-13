@@ -201,3 +201,18 @@ test('a local gateway receives the SDP offer over loopback HTTP with only the se
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('offer failures report only the HTTP class, never the upstream response', async () => {
+  for (const [status, code] of [[401,'offer_rejected'],[502,'offer_server_error']]) {
+    const f = fixture(), failures = [];
+    const engine = await launchEngine(f.config, f.session, { spawnWorker:f.spawnWorker, syntheticSilence:true,
+      onFailure: failure => failures.push(failure),
+      exchange: async () => new Response('synthetic-secret', {status}) });
+    await engine.start();
+    f.child.stdout.write(JSON.stringify({event:'offer',sdp:'v=0\r\nm=audio test'})+'\n');
+    await tick();
+    assert.equal(failures[0]?.code,code);
+    assert.doesNotMatch(String(failures[0]), /secret/);
+    await engine.close();
+  }
+});

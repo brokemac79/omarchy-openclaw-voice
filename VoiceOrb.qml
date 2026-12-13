@@ -315,7 +315,7 @@ Item {
           Text {
             width: parent.width
             visible: root.status === "error" && root.recoveryAction !== ""
-            text: root.recoveryAction
+            text: root.recoveryAction + " · Right-click for details"
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: Commons.Color.notifications.text

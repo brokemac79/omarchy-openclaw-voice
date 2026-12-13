@@ -90,6 +90,12 @@ export async function createState(directory) {
         additionalUnknown: controls.additionalUnknown === true,
         startupStage: typeof controls.startupStage === 'string' ? controls.startupStage.slice(0, 40) : null,
         errorCode: typeof controls.errorCode === 'string' ? controls.errorCode.slice(0, 40) : null,
+        lastFailure: !controls.presentation && controls.lastFailure ? {
+          code: String(controls.lastFailure.code || '').slice(0, 40),
+          stage: String(controls.lastFailure.stage || '').slice(0, 40),
+          message: String(controls.lastFailure.message || '').slice(0, 120),
+          recovery: String(controls.lastFailure.recovery || '').slice(0, 240),
+        } : null,
         recoveryAction: String(controls.recoveryAction || '').slice(0, 240),
         answer: { text: answerPrefix(controls.answer?.text),
           truncated: controls.answer?.truncated === true

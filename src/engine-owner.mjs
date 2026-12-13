@@ -30,7 +30,7 @@ export class EngineOwner {
     this.answer = this.transcript.getAnswer();
     this.actions = new ActionProgress();
     this.reviewRequired = false;
-    this.readiness = new Readiness(now); this.failure = null; this.gatewayConnected = true;
+    this.readiness = new Readiness(now); this.failure = null; this.lastFailure = null; this.gatewayConnected = true;
     this.startupStage = null; this.captureReady = false;
     this.presentation = false;
     this.holdMode = false;
@@ -179,6 +179,10 @@ export class EngineOwner {
   }
   async fail(error, fallback) {
     this.failure = failureDetails(error, fallback);
+    if (!this.presentation) {
+      const stage = this.active ? 'conversation' : this.startupStage || (this.standby ? 'standby' : 'setup');
+      this.lastFailure = { ...this.failure, stage };
+    }
     this.readiness.mark('failed');
     await this.stop(this.failure.message);
   }
@@ -242,12 +246,14 @@ export class EngineOwner {
   }
   setPresentation(enabled) {
     this.presentation = enabled;
+    if (enabled) this.lastFailure = null;
     this.transcript.clear();
     this.lastResult = '';
     this.answer = this.transcript.getAnswer();
     this.render();
   }
   dismissResult() {
+    this.lastFailure = null;
     this.lastResult = ''; this.actions.dismiss();
     this.transcript.clearAnswer(); this.answer = this.transcript.getAnswer();
     if (!this.requested && !this.standby && !this.standbyStarting) this.reviewRequired = false;
@@ -263,7 +269,7 @@ export class EngineOwner {
       hold: this.getHold(),
       ...this.actions.snapshot(),
       reviewRequired: this.reviewRequired, ...this.getDestination(),
-      startupStage: this.startupStage, errorCode: this.failure?.code ?? null,
+      lastFailure: this.lastFailure, startupStage: this.startupStage, errorCode: this.failure?.code ?? null,
       recoveryAction: this.failure?.recovery ?? '' };
   }
   telemetry(data) {
@@ -316,7 +322,7 @@ export class EngineOwner {
       this.phase = 'listening'; this.caption = 'Talk ready — Listening'; this.wakeReturn.ready();
     }
     this.active = active;
-    if (active) { this.readiness.mark('ready'); this.startupStage = null; }
+    if (active) { this.lastFailure = null; this.readiness.mark('ready'); this.startupStage = null; }
     if (active && this.wakeDetectedAt !== null && this.wakeToReadyMs === null) {
       this.wakeToReadyMs = Math.max(0, Math.round(this.now() - this.wakeDetectedAt));
     }
