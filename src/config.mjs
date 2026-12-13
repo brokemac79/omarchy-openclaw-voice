@@ -82,6 +82,10 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   if (options.holdRelease !== undefined && !['mute', 'end'].includes(options.holdRelease)) {
     throw new Error('holdRelease must be mute or end.');
   }
+  const wakeMaximumSeconds = options.wake?.maximumSeconds ?? 600;
+  if (!Number.isSafeInteger(wakeMaximumSeconds) || wakeMaximumSeconds < 30 || wakeMaximumSeconds > 3600) {
+    throw new Error('wake.maximumSeconds must be 30–3600 whole seconds.');
+  }
   const wakeInactivitySeconds = inactivitySeconds(options.wake?.inactivitySeconds);
   return {
     instance,
@@ -97,7 +101,7 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
     inputDevice: options.inputDevice,
     outputDevice: options.outputDevice,
     // Configuring models never arms input; only an explicit control command can.
-    wake: options.wake ? { ...options.wake, inactivitySeconds: wakeInactivitySeconds } : undefined,
+    wake: options.wake ? { ...options.wake, maximumSeconds: wakeMaximumSeconds, inactivitySeconds: wakeInactivitySeconds } : undefined,
     holdRelease: options.holdRelease || 'mute',
   };
 }

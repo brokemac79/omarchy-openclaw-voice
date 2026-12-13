@@ -27,6 +27,7 @@ const errors = {
   offer_timeout: ['Voice connection exchange timed out', 'Check the network and Gateway/provider availability, then try again.'],
   provider_session_error: ['Voice session failed', 'Check Gateway voice/provider readiness, then start voice again.'],
   wake_unavailable: ['Local wake detector unavailable', 'Check the selected local model and detector dependencies, then arm standby again.'],
+  mute_unconfirmed: ['Input mute not confirmed', 'Voice ended for privacy. Check audio before restarting.'],
   release_unconfirmed: ['Audio release unconfirmed', 'Stop the companion service before trying again.'],
   voice_start_failed: ['Could not start voice', 'Check voice configuration, audio devices and Gateway readiness, then try again.'],
 };

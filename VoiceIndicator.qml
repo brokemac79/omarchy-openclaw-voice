@@ -29,10 +29,18 @@ BarWidget {
   readonly property string controlPath: Instance.controlPath(voiceInstance, voiceControl, Quickshell.env("HOME"))
   readonly property bool configured: voiceBasename !== "" && controlPath !== ""
   function toggleVoice() {
-    runControl("toggle")
+    if (control.running && control.operation === "toggle" || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
+    else runControl("toggle")
   }
   function runControl(command) {
-    if (!configured || control.running || !["toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
+    if (command === "stop") {
+      if (configured && !voiceStop.running) {
+        if (control.running && control.operation === "toggle") control.running = false
+        voiceStop.running = true
+      }
+      return
+    }
+    if (!configured || voiceStop.running || control.running || !["toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
     control.operation = command
     control.destinationId = ""
     control.running = true
@@ -65,6 +73,13 @@ BarWidget {
       : operation === "select-audio-device" ? [root.controlPath, operation, deviceKind, deviceId] : [root.controlPath, operation]
   }
   // A stop must still reach the daemon while a slow start owns `control`.
+  Process {
+    id: voiceStop
+    command: [root.controlPath, "stop"]
+    onExited: (code, status) => {
+      if (code !== 0) { root.status = "stopped"; root.label = "Release unconfirmed — check companion" }
+    }
+  }
   Process { id: audioStop; command: [root.controlPath, "audio-stop-check"] }
   property var controlsState: ({})
   property alias voiceControls: controlsView
@@ -89,7 +104,7 @@ BarWidget {
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     busy: control.running || holdPulse.running || holdRelease.running
     onCommand: (operation, token) => {
       if (!root.configured) return;
@@ -120,7 +135,7 @@ BarWidget {
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     busy: control.running
     onExecute: command => root.runControl(command)
     onSelectDevice: (kind, id) => root.selectAudioDevice(kind, id)
@@ -131,7 +146,7 @@ BarWidget {
     id: answerView
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     onLinkRequested: url => Qt.openUrlExternally(url)
     WlrLayershell.namespace: root.voiceBasename + "-answer"
   }
@@ -140,7 +155,7 @@ BarWidget {
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     busy: control.running
     onExecute: command => root.runControl(command)
     onSelectDestination: id => root.selectDestination(id)
@@ -153,15 +168,16 @@ BarWidget {
   property string status: "stopped"
   property string label: ""
   property real updatedAt: 0
-  readonly property string activationState: updatedAt === 0 || status === "stopped" ? "Unknown"
+  readonly property string activationState: voiceStop.running ? "Stopping" : updatedAt === 0 || status === "stopped" ? "Unknown"
+    : controlsState.callRequested && controlsState.inputMuted ? "Input muted · capture open"
     : status === "checking" ? "Local audio check" : status === "input-muted" ? "Input muted"
     : status === "standby" ? "Standby" : status === "preparing" ? "Preparing voice" : status === "connecting" ? "Connecting" : status === "stopping" ? "Stopping"
     : ["listening", "thinking", "acting", "confirm"].includes(status) ? "Talk"
     : status === "idle" ? "Off" : "Unavailable"
   Timer {
-    interval: 5000; running: true; repeat: true
+    interval: 1000; running: true; repeat: true
     onTriggered: {
-      if (root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt > 20) {
+      if (root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt > 8) {
         root.status = "stopped"; root.label = "Audio state unknown — use Stop"
       }
     }
@@ -229,7 +245,8 @@ BarWidget {
   TextMetrics {
     id: statusMetric
     font: destinationMetric.font
-    text: root.tooltipLine(!root.configured ? "Instance control is not configured"
+    text: root.tooltipLine(root.updatedAt && root.controlsState.companionVersion !== "0.7.0"
+      ? "Companion version mismatch · update both parts" : !root.configured ? "Instance control is not configured"
       : root.label || "Audio state unknown — use Stop")
     elide: Qt.ElideRight
     elideWidth: 280
@@ -280,15 +297,26 @@ BarWidget {
 
     iconComponent: Item {
       Image {
+        opacity: root.status === "stopped" || root.status === "unconfigured" ? 0.5 : 1
         anchors.fill: parent
         source: Qt.resolvedUrl("openclaw-voice.svg")
         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
         sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectFit
         smooth: true
-        opacity: root.status === "stopped" || root.status === "unconfigured" ? 0.5 : 1
       }
 
+      Text {
+        anchors.centerIn: parent
+        visible: text !== ""
+        text: voiceStop.running ? "…" : root.activationState === "Unknown" ? "?"
+          : root.status === "standby" ? "L" : root.controlsState.callRequested
+          ? (root.controlsState.inputMuted ? "M" : "●") : ""
+        font.bold: true
+        color: button.foreground
+        style: Text.Outline
+        styleColor: "#222222"
+      }
       // Keep the assistant's identity visible; only the small status dot changes.
       Rectangle {
         visible: button.active || root.status === "error" || !root.configured || root.destination.state !== "ready"

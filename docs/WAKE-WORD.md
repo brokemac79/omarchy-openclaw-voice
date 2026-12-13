@@ -1,5 +1,10 @@
 # Optional local wake activation
 
+**0.7 safety limit:** `wake.maximumSeconds` (30–3600 whole seconds, default 600)
+ends the conversation and disarms local listening even when the idle timeout
+is disabled, paused by incomplete events, or reset by noise. Counted from
+wake detection, checked on the companion health tick. Arm again explicitly.
+
 Wake support defaults to disabled. Configuring it does not arm a microphone.
 With `wake.enabled: true`, the bar icon, app launcher and `toggle` command arm
 local conversation Standby. They do not start Talk until the detector reports a

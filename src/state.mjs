@@ -33,7 +33,7 @@ export async function createState(directory) {
     if (running || closed) return;
     running = true;
     try {
-      if (dirty || Date.now() - lastWritten > 5000) {
+      if (dirty || Date.now() - lastWritten > 2000) {
         dirty = false; lastWritten = Date.now();
         await atomic('state.json', JSON.stringify({ ...state, updated: Date.now() / 1000 }));
       }
@@ -51,7 +51,7 @@ export async function createState(directory) {
       const active = ['listening', 'input-muted', 'thinking', 'acting', 'confirm'].includes(status);
       const user = active ? String(transcript.user || '').slice(-TRANSCRIPT_LIMIT) : '';
       const assistant = active ? String(transcript.assistant || '').slice(-TRANSCRIPT_LIMIT) : '';
-      const next = { status, text: caption, user, assistant,
+      const next = { companionVersion: "0.7.0", status, text: caption, user, assistant,
         callRequested: controls.callRequested === true,
         inputMuted: controls.inputMuted === true, inputMuteRequested: controls.inputMuteRequested === true,
         speechQuiet: controls.speechQuiet === true, speechQuietRequested: controls.speechQuietRequested === true,

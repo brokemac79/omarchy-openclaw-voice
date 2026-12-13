@@ -50,10 +50,10 @@ def main():
 
     def request(command):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(32)
+            client.settimeout(3 if command == 'stop' else 32)
             client.connect(path)
             payload = {'command': command}
-            if command == 'toggle':
+            if command in {'toggle', 'standby-conversation', 'standby-once', 'hold-start'}:
                 payload['invokedAtMs'] = invoked_at_ms
             if command == 'select-destination':
                 payload['destinationId'] = destination_id

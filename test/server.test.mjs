@@ -155,6 +155,11 @@ while not select.select([sys.stdin], [], [], 0.1)[0]: print('{"event":"heartbeat
     await request(sockets[1], 'mute');
     await until(sockets[1], state => state.status === 'idle');
     assert.equal((await request(sockets[1])).wakeMode, 'off');
+    await request(sockets[1], 'stop');
+    for (const command of ['toggle', 'standby-conversation', 'hold-start']) {
+      assert.equal((await request(sockets[1], command, { invokedAtMs: 1 })).ok, false);
+    }
+    assert.equal((await request(sockets[1])).standby, false);
     for (const type of ['close', 'error']) {
       await request(sockets[1], 'standby-conversation'); await until(sockets[1], state => state.standby);
       await publishEvent(events[1], { type, code: type === 'error' ? 'PAIRING_REQUIRED' : undefined });

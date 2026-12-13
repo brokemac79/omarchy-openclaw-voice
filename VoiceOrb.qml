@@ -81,7 +81,7 @@ Item {
   // obvious way to clear it. Treat a very old status as no status.
   //
   // A five-second heartbeat makes stale active state disappear after a crash.
-  readonly property bool fresh: updatedAt > 0 && (nowSeconds - updatedAt) < 20
+  readonly property bool fresh: updatedAt > 0 && (nowSeconds - updatedAt) < 8
                               && (status !== "error" || nowSeconds - errorAt < 15)
 
   readonly property bool active: status === "listening" || status === "thinking"

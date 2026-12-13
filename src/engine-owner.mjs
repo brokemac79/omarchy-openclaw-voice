@@ -8,8 +8,9 @@ import { WakeReturn } from './wake-return.mjs';
 export class EngineOwner {
   constructor({ session, launch, launchWake, native, wakePhrase, now = monotonicNow, singleRequestBoundary = false,
     getDestination = () => ({}), getAudio = () => ({}), getHold = () => ({}), onStopped = () => {},
-    wakeInactivitySeconds = 30, canReturnToWake = () => true }) {
+    wakeMaximumSeconds = 600, wakeInactivitySeconds = 30, canReturnToWake = () => true }) {
     Object.assign(this, { session, launch, launchWake, native, wakePhrase, now, getDestination, getAudio, getHold, onStopped, canReturnToWake });
+    this.wakeMaximumSeconds = wakeMaximumSeconds;
     this.wakeReturn = new WakeReturn({ seconds: wakeInactivitySeconds, now });
     this.singleRequestBoundary = singleRequestBoundary;
     this.requested = this.active = this.muted = this.muteConfirmed = this.engineStarting = false;
@@ -83,6 +84,8 @@ export class EngineOwner {
   }
   start({ wake = false, hold = false, invokedAtMs } = {}) {
     if (this.requested) return this.startup;
+    this.captureDeadline = wake ? this.now() + this.wakeMaximumSeconds * 1000 : null;
+    this.muteDeadline = null;
     this.wakeReturn.reset();
     if (!wake) this.wakeMode = 'off';
     if (!wake) this.wakeDetectedAt = null;
@@ -213,7 +216,9 @@ export class EngineOwner {
     if (!this.requested) return;
     if (this.turnEndedAt !== null) return;
     this.wakeReturn.activity();
-    this.muted = !this.muted; this.engine?.mute(this.muted);
+    this.muted = !this.muted;
+    this.muteDeadline = this.muted && this.engine ? this.now() + 1500 : null;
+    this.engine?.mute(this.muted);
     this.render();
   }
   quiet(value = true) {
@@ -225,6 +230,7 @@ export class EngineOwner {
   setHoldInput(token, enabled) {
     if (!this.requested || !this.holdMode) return;
     this.muted = !enabled;
+    this.muteDeadline = !enabled && !this.muteConfirmed ? this.now() + 1500 : null;
     this.engine?.holdInput(token, enabled);
   }
   cancelRequest() {
@@ -260,6 +266,8 @@ export class EngineOwner {
     if (this.captureReady) this.readiness.mark('capture-ready');
     this.updateReadiness();
     this.muteConfirmed = data.muted === true;
+    if (this.muteConfirmed || !this.muted) this.muteDeadline = null;
+    else this.muteDeadline ??= this.now() + 1500;
     this.outputMuteConfirmed = data.outputMuted === true;
     if (data.output > 0.01) this.lastOutput = this.now();
     if (this.active) this.wakeReturn.telemetry(data);
@@ -277,7 +285,8 @@ export class EngineOwner {
     const acceptedText = this.transcript.accept(data);
     if (acceptedText && data.type.startsWith('output.text.')) this.answer = this.transcript.getAnswer();
     if (acceptedText && data.type === 'output.text.done') this.lastResult = this.transcript.get().assistant;
-    if (this.launchWake && !this.holdMode && this.wakeReturn.accept(data, acceptedText) && this.active) {
+    if (this.launchWake && !this.holdMode && this.wakeReturn.accept(data, acceptedText)
+        && this.active && !this.muted && !this.muteConfirmed) {
       void this.returnToStandby(); return;
     }
     this.actions.accept(data);
@@ -316,7 +325,7 @@ export class EngineOwner {
       return;
     }
     const idleMode = !this.wakeReturn.seconds ? 'idle return off'
-      : this.wakeReturn.blocked ? 'idle return paused' : `${this.wakeReturn.seconds}s idle return`;
+      : this.wakeReturn.blocked ? 'idle return paused · hard limit still active' : `${this.wakeReturn.seconds}s idle return`;
     const mode = this.requested && this.wakeMode !== 'off'
       ? ` · ${this.wakeMode === 'one-request' ? 'returns to standby' : idleMode}` : '';
     const connecting = this.requested && !this.active;
@@ -332,6 +341,12 @@ export class EngineOwner {
   }
   checkHealth() {
     if (!this.requested || !this.engine) return;
+    if (this.captureDeadline != null && this.now() >= this.captureDeadline) {
+      void this.stop(); return;
+    }
+    if (this.muted && !this.muteConfirmed && this.muteDeadline != null && this.now() >= this.muteDeadline) {
+      void this.fail(new VoiceError('mute_unconfirmed')); return;
+    }
     // Heartbeats alone cannot keep a never-connected call alive indefinitely.
     const elapsed = this.now() - this.startedAt;
     const timedOut = this.engineStarting ? elapsed > 50000

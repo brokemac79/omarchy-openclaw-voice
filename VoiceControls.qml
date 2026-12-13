@@ -31,7 +31,7 @@ PanelWindow {
   readonly property bool inputPending: voiceState.inputMuteRequested !== voiceState.inputMuted
   readonly property bool outputPending: voiceState.speechQuietRequested !== voiceState.speechQuiet
   function invoke(command) {
-    if (!configured || busy) return false
+    if (!configured || (busy && command !== "stop")) return false
     if (command === "mute" && (!inCall || inputPending)) return false
     if (["quiet", "resume-speech"].includes(command) && (!inCall || outputPending)) return false
     if (!["mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations"].includes(command)) return false
@@ -117,7 +117,7 @@ PanelWindow {
               required property var modelData
               width: 154; height: 36; radius: 7
               opacity: enabled ? 1 : 0.45
-              enabled: root.configured && !root.busy && modelData.available
+              enabled: root.configured && (!root.busy || modelData.command === "stop") && modelData.available
               color: Commons.Color.notifications.background
               border.color: Commons.Color.notifications.border
               Text { anchors.centerIn: parent; text: parent.modelData.label; color: Commons.Color.notifications.text; font.pixelSize: 13 }

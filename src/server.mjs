@@ -32,8 +32,13 @@ const status = () => ({ connected, requested: owner.requested, active: owner.act
   syntheticSilence, engine: 'gstreamer', model: MODEL, instance: config.instance.name,
   gatewayConnection: connection.get(), gatewaySdk, diagnostics: owner.readiness.snapshot(), ...native.get() });
 // Acquire control before updating the orb, so a second daemon cannot reset it.
+let stoppedAt = -Infinity;
 const control = await listenControl(runtime, async (command, invocation = {}) => {
   if (!owner || shuttingDown) throw new Error('Voice is not ready.');
+  if (['toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command)
+      && owner.phase === 'stopping') throw new Error('Wait for microphone release.');
+  if (['toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command)
+      && invocation.invokedAtMs <= stoppedAt) throw new Error('Activation superseded by Stop.');
   switch (command) {
     case 'status': return status();
     case 'destinations': await destinations.refresh(); return destinations.snapshot();
@@ -86,7 +91,15 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
         void owner.arm('conversation');
       } else void owner.start(invocation);
       return status();
-    case 'stop': hold.cancel(); await audio.stopCheck(); await owner.stop(); return status();
+    case 'stop': {
+      stoppedAt = Number(process.hrtime.bigint()) / 1e6;
+      hold.cancel();
+      // Local release, not a remote RPC, is the Stop acknowledgement.
+      const check = audio.stopCheck();
+      void owner.stop();
+      await Promise.all([check, owner.mediaCleanup]);
+      return status();
+    }
     case 'quiet': owner.quiet(true); return status();
     case 'resume-speech': owner.quiet(false); return status();
     case 'cancel-request': return { ...status(), cancellation: owner.cancelRequest() };
@@ -107,7 +120,7 @@ native = await createState(runtime);
 const client = new GatewayClient({
   url: config.gatewayUrl, deviceAuthScope: config.gatewayUrl,
   ...config.gatewayAuth,
-  clientName: 'gateway-client', clientDisplayName: 'OpenClaw Voice', clientVersion: '0.6.1', mode: 'ui',
+  clientName: 'gateway-client', clientDisplayName: 'OpenClaw Voice', clientVersion: '0.7.0', mode: 'ui',
   scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals'],
   minProtocol: 4, maxProtocol: 4,
   onHelloOk: hello => { connection.accept(hello); connected = true; destinations.setConnected(true); owner.setGatewayConnected(true); },
@@ -161,6 +174,7 @@ audio = new AudioDevices({ path: config.audioSelectionPath, inputDevice: config.
 await audio.load();
 owner = new EngineOwner({ session, native,
   wakeInactivitySeconds: config.wake?.inactivitySeconds ?? 30,
+  wakeMaximumSeconds: config.wake?.maximumSeconds,
   canReturnToWake: () => connected && !shuttingDown && !audio.occupied && !destinations.switching
     && destinations.snapshot().destination.state === 'ready',
   getDestination: () => destinations.snapshot(), getAudio: () => audio.snapshot(), getHold: () => hold?.snapshot(),

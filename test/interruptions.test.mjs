@@ -83,3 +83,21 @@ test('uncorrelated cancellation never stops media, aborts another request or inv
   assert.equal(f.owner.controls().lastResult, '');
   assert.equal(f.owner.controls().workStatus, 'unknown');
 });
+
+test('healthy but contradictory telemetry cannot postpone mute indefinitely', async () => {
+  for (const confirmed of [false, true]) {
+    const f = fixture(); let time = 0; f.owner.now = () => time;
+    await f.owner.start();
+    f.owner.talk({ type: 'session.ready' });
+    f.owner.mute();
+    for (time of [250, 750, 1500]) {
+      f.owner.telemetry({ active: true, captureReady: true, muted: confirmed });
+      f.owner.checkHealth();
+    }
+    await f.owner.cleanup;
+    assert.equal(f.releases(), confirmed ? 0 : 1);
+    assert.equal(f.owner.requested, confirmed);
+    if (!confirmed) assert.equal(f.owner.failure.code, 'mute_unconfirmed');
+    await f.owner.stop();
+  }
+});
