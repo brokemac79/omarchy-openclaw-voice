@@ -16,9 +16,14 @@ PanelWindow {
   property bool busy: false
   property var voices: ({})
   property string voiceNote: ""
+  // Piper reads the preference on the next reply. This does not touch
+  // the live input, wake detector, speaker binding or test tone.
+  readonly property bool canPickVoice: configured && current && !!voiceState.review?.local
+    && !voiceState.review?.busy && !voiceState.presentation && !busy && !voiceWorker.running
+    && (voiceState.status === "idle" || voiceState.status === "standby")
   function voiceAction(action, name) {
     if (voiceWorker.running || !visible || !voiceState.review?.local) return
-    if (action !== "list" && (!current || !audio.canSelect || busy)) return
+    if (action !== "list" && !canPickVoice) return
     const path = decodeURIComponent(Qt.resolvedUrl("native/voices.py").toString().replace(/^file:\/\//, ""))
     voiceWorker.command = ["/usr/bin/python3", "-B", path, action, name]
     voiceNote = action === "download" ? "Downloading and verifying…" : "Checking…"
@@ -32,7 +37,7 @@ PanelWindow {
           const result = JSON.parse(line)
           if (result.ok) {
             root.voices = result
-            root.voiceNote = "Use a downloaded voice to switch for the next reply."
+            root.voiceNote = "Download, then choose Use for the next reply."
           }
         } catch (_) {}
       }
@@ -153,6 +158,8 @@ PanelWindow {
     }
     onActivated: index => root.choose(kind, index)
   }
+  onCurrentChanged: if (current && visible && !voices.ok) voiceAction("list", "default")
+  onVoiceStateChanged: if (visible && current && !voices.ok && voiceNote === "") voiceAction("list", "default")
   visible: false
   anchors {
     top: true
@@ -236,19 +243,22 @@ PanelWindow {
           Text {
             width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12
             color: Commons.Color.notifications.text
-            text: "Optional Piper downloads from Hugging Face (~63 MB each). " + root.voiceNote
+            text: root.canPickVoice || voiceWorker.running ? "Optional Piper downloads from Hugging Face (~63 MB each). " + root.voiceNote
+              : root.voiceState.presentation ? "Show text in Voice controls to change the reply voice."
+              : "Finish the current voice activity to change the reply voice. Standby is fine."
           }
           Repeater {
             model: [["default","Original voice"],["cori","Cori · UK · CC BY 4.0"],["ryan","Ryan · US · non-commercial"]]
             delegate: ActionButton {
               required property var modelData
+              objectName: "voice-" + keyName
               readonly property string keyName: modelData[0]
               readonly property bool installedHere: (root.voices.installed || []).includes(keyName)
               readonly property bool chosen: root.voices.active === keyName
               width: parent.width
               text: (chosen ? "✓  " : installedHere ? "Use  " : "Download  ") + modelData[1]
               enabled: !!root.voices.ok && !chosen && (installedHere || keyName !== "default")
-                       && root.audio.canSelect && !root.busy && !voiceWorker.running
+                       && root.canPickVoice
               onClicked: root.voiceAction(installedHere ? "select" : "download", keyName)
             }
           }

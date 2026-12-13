@@ -75,7 +75,7 @@ concurrent edits, changes inside dependencies or Gateway readiness.
 
 ## Local reply voice
 
-With Piper already configured and voice idle, right-click → Audio setup.
+With Piper already configured and voice idle or in Standby, right-click → Audio setup.
 Download an optional voice (~63 MB from Hugging Face), then choose Use.
 Both model and config are SHA-256 checked. Original voice restores the
 existing voice.onnx choice without deleting anything. Selection lives in
