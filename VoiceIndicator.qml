@@ -29,18 +29,18 @@ BarWidget {
   readonly property string controlPath: Instance.controlPath(voiceInstance, voiceControl, Quickshell.env("HOME"))
   readonly property bool configured: voiceBasename !== "" && controlPath !== ""
   function toggleVoice() {
-    if (control.running && control.operation === "toggle" || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
+    if (control.running && ["toggle", "talk-timed", "standby-conversation"].includes(control.operation) || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
     else runControl("toggle")
   }
   function runControl(command) {
     if (command === "stop") {
       if (configured && !voiceStop.running) {
-        if (control.running && control.operation === "toggle") control.running = false
+        if (control.running && ["toggle", "talk-timed", "standby-conversation"].includes(control.operation)) control.running = false
         voiceStop.running = true
       }
       return
     }
-    if (!configured || voiceStop.running || control.running || !["toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
+    if (!configured || voiceStop.running || control.running || !["hide-text", "show-text", "talk-timed", "standby-conversation", "toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
     control.operation = command
     control.destinationId = ""
     control.running = true
@@ -81,6 +81,24 @@ BarWidget {
     }
   }
   Process { id: audioStop; command: [root.controlPath, "audio-stop-check"] }
+  Process {
+    id: setupCheck
+    command: [root.controlPath, "setup-check"]
+    stdout: SplitParser {
+      onRead: line => {
+        try {
+          const r = JSON.parse(line)
+          const safe = v => ["ready", "missing", "connected", "disconnected", "check-failed", "reachable", "unavailable"].includes(v) ? v : "unknown"
+          controlsView.report = "Companion: " + safe(r.daemon) + " · versions: " + (r.compatible === true ? "match" : r.compatible === false ? "mismatch" : "unknown")
+            + " · files: " + (r.filesMatch === true ? "match" : r.filesMatch === false ? "mismatch" : "unknown")
+            + "\\nGateway: " + safe(r.gateway) + " · provider: " + safe(r.provider)
+            + "\\nInput: " + safe(r.input) + " · output: " + safe(r.output) + " · native: " + safe(r.native)
+            + "\\nModel unverified until a live call."
+        } catch (_) { controlsView.report = "Setup check unavailable." }
+      }
+    }
+    onExited: (code, status) => { if (code !== 0) controlsView.report = "Setup check unavailable." }
+  }
   property var controlsState: ({})
   property alias voiceControls: controlsView
   property alias answerPanel: answerView
@@ -152,6 +170,9 @@ BarWidget {
   }
   VoiceControls {
     id: controlsView
+    onCheckSetup: {
+      if (!setupCheck.running) { report = "Checking without audio…"; setupCheck.running = true }
+    }
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured

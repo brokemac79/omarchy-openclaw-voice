@@ -16,6 +16,8 @@ PanelWindow {
   signal showAnswer()
   signal showAudio()
   signal showHold()
+  signal checkSetup()
+  property string report: ""
   visible: false
   anchors { top: true; right: true }
   margins { top: 52; right: 18 }
@@ -28,13 +30,19 @@ PanelWindow {
   WlrLayershell.namespace: "openclaw-voice-controls"
 
   readonly property bool inCall: current && voiceState.callRequested === true
+  readonly property bool canActivate: current && voiceState.status === "idle" && !voiceState.reviewRequired && voiceState.companionVersion === "0.7.0"
   readonly property bool inputPending: voiceState.inputMuteRequested !== voiceState.inputMuted
   readonly property bool outputPending: voiceState.speechQuietRequested !== voiceState.speechQuiet
   function invoke(command) {
     if (!configured || (busy && command !== "stop")) return false
+    if (command === "setup-check") { checkSetup(); return true }
     if (command === "mute" && (!inCall || inputPending)) return false
     if (["quiet", "resume-speech"].includes(command) && (!inCall || outputPending)) return false
-    if (!["mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations"].includes(command)) return false
+    if (["talk-timed", "standby-conversation"].includes(command)) {
+      if (!canActivate || (command === "standby-conversation" && !voiceState.wakeAvailable)) return false
+      execute(command); return true
+    }
+    if (!["hide-text", "show-text", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations"].includes(command)) return false
     execute(command)
     return true
   }
@@ -110,8 +118,14 @@ PanelWindow {
             model: [
               {label: root.inputPending ? "Updating input…" : root.voiceState.inputMuted ? "Unmute input" : "Mute input", command: "mute", available: root.inCall && !root.inputPending && !(root.voiceState.hold && root.voiceState.hold.mode)},
               {label: root.outputPending ? "Updating speech…" : root.voiceState.speechQuiet ? "Resume speech" : "Quiet", command: root.voiceState.speechQuiet ? "resume-speech" : "quiet", available: root.inCall && !root.outputPending},
+              {label: root.voiceState.presentation ? "Show future text" : "Hide & clear text",
+               command: root.voiceState.presentation ? "show-text" : "hide-text",
+               available: root.current && (!root.voiceState.presentation || root.voiceState.status === "idle")},
+              {label: "Check setup", command: "setup-check", available: true},
               {label: "Cancel request", command: "cancel-request", available: false},
-              {label: "End voice", command: "stop", available: true}
+              {label: "End voice", command: "stop", available: true},
+              {label: "Start Talk · 2 min", command: "talk-timed", available: root.canActivate},
+              {label: "Arm local standby", command: "standby-conversation", available: root.canActivate && !!root.voiceState.wakeAvailable}
             ]
             delegate: Rectangle {
               required property var modelData
@@ -130,13 +144,20 @@ PanelWindow {
         }
         Text {
           width: parent.width
-          text: "Quiet silences speech until you resume it. Input mute is separate. Neither Quiet nor End voice cancels submitted work."
+          visible: root.report !== ""
+          text: root.report
           textFormat: Text.PlainText; wrapMode: Text.WordWrap
           color: Commons.Color.notifications.text; font.pixelSize: 12
         }
         Text {
           width: parent.width
-          text: "Work status unknown. Cancel request is unavailable for this connection. During Talk, say ‘cancel’ and check OpenClaw’s response. Cancellation cannot undo completed actions."
+          text: "Timed Talk opens audio now and ends after two minutes. Standby listens locally. Hold release " + (root.voiceState.hold?.releaseBehavior === "end" ? "ends voice." : "mutes input but keeps capture open.") + " Quiet silences speech. Input mute is separate. Neither Quiet nor End voice cancels submitted work."
+          textFormat: Text.PlainText; wrapMode: Text.WordWrap
+          color: Commons.Color.notifications.text; font.pixelSize: 12
+        }
+        Text {
+          width: parent.width
+          text: "Work status unknown. Cancel request is unavailable for this connection. A transcript is not a delivery receipt. Check the destination before repeating a request."
           textFormat: Text.PlainText; wrapMode: Text.WordWrap
           color: Commons.Color.notifications.text; font.pixelSize: 12
         }

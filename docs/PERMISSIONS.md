@@ -1,5 +1,16 @@
 # Permissions and compatibility audit
 
+## 0.7 isolated qualification (#30)
+
+At OpenClaw 0f68edcaed4 the core descriptors place config.get, talk.catalog,
+sessions.resolve, sessions.list, agents.list and node.list under operator.read;
+talk.client.create and talk.client.close use operator.talk. Only a separately
+enrolled named test instance may opt in to `"scopeProfile": "restricted"`.
+Use a distinct device store; a name alone does not isolate credentials. This
+requests only read and talk, rejects incomplete or wider hello grants, and
+does not retry with more authority. The standard profile remains unchanged.
+Offline mocks do not qualify real pairing, agent-consult or approvals.
+
 Source audit dated 25 September 2026, against OpenClaw commit
 `b770a861bd80a15ec04eee5a4ac7053ddd0079c2`. This records the direct RPC surface;
 it is not a tested least-privilege grant for a complete agent-consult call.

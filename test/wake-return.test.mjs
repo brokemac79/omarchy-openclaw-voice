@@ -49,6 +49,14 @@ test('final user command ends Talk before local standby and retains the received
   await f.owner.stop(); assert.equal(f.held(), 0);
 });
 
+test('timed Talk stops rather than rearming a configured detector', async () => {
+  const f = fixture(); await f.owner.start({ timed: true }); f.telemetry();
+  f.event('transcript.done', 'Return to standby'); await tick();
+  f.at(119999, { input: 0.9 }); assert.equal(f.owner.requested, true);
+  f.at(120000, { input: 0.9 }); await tick();
+  assert.equal(f.held(), 0); assert.equal(f.owner.standby, false);
+});
+
 test('hard deadline ends noisy wake calls even with uncorrelated events or mute', async () => {
   for (const muted of [true, false]) {
     const f = fixture({ wakeMaximumSeconds: 60 }); await f.wake();

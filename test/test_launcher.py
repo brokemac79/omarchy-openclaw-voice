@@ -17,6 +17,15 @@ LAUNCHER = Path(__file__).resolve().parents[1] / 'bin/openclaw-voice'
 
 
 class InstanceLauncherTests(unittest.TestCase):
+    def test_silent_check_without_daemon_never_starts_service(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                'XDG_RUNTIME_DIR': directory, 'XDG_CONFIG_HOME': directory, 'XDG_DATA_HOME': directory}), \
+                patch.object(sys, 'argv', [str(LAUNCHER), 'setup-check']), patch('subprocess.run') as run, \
+                patch('socket.socket', side_effect=OSError('synthetic')), redirect_stdout(io.StringIO()) as output:
+            runpy.run_path(str(LAUNCHER))['main']()
+            run.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['daemon'], 'unavailable')
+
     def test_bounded_answer_responses_fit_the_wire_limit_and_oversized_lines_are_rejected(self):
         module = runpy.run_path(str(LAUNCHER))
         for text in ('Synthetic 😀 ' * 5000, chr(1) * 65536, 'x' * 1048576):

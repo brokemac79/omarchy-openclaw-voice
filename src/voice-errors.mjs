@@ -1,5 +1,7 @@
 // Closed, local presentation vocabulary. Never display an upstream error message.
 const errors = {
+  scope_mismatch: ['Restricted grant not verified', 'Check the isolated pairing for exactly read and talk. No fallback was requested.'],
+  activation_blocked: ['Voice activation blocked', 'Check desktop lock status and wait for microphone release.'],
   mode_switch_blocked: ['Review voice results before changing mode', 'Review retained text and unknown outcomes, then dismiss results before starting conversation or standby.'],
   audio_busy: ['Audio is in use', 'End voice or standby and stop the local audio check before changing devices or starting another audio owner.'],
   audio_device_unavailable: ['Selected audio device unavailable', 'Open Audio setup, refresh devices and explicitly select an available microphone and speaker.'],

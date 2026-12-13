@@ -1,5 +1,11 @@
 # Action observations and the missing execution contract
 
+**0.7 contract check (#28).** OpenClaw 0f68edcaed4, packages/gateway-protocol/src/schema/channels.ts
+and src/gateway/talk/handlers/client.ts: steer takes a session key, text and mode,
+not an exact request. A browser tool-call acknowledgement is not a binding from
+this gateway-owned WebRTC transcript to an executing run. Until that binding,
+authorized lookup and exact cancellation exist, never replay on reconnect.
+
 This delivers the owner-approved scope of [the action-observations feature](https://github.com/brokemac79/omarchy-openclaw-voice/issues/4):
 Heard/Outcome unknown cards and retention of final text already received.
 The owner accepted the limits below for closeout. Verified host execution

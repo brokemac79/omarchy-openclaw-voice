@@ -32,6 +32,7 @@ export class EngineOwner {
     this.reviewRequired = false;
     this.readiness = new Readiness(now); this.failure = null; this.gatewayConnected = true;
     this.startupStage = null; this.captureReady = false;
+    this.presentation = false;
     this.holdMode = false;
   }
   releaseDetector() {
@@ -82,9 +83,10 @@ export class EngineOwner {
     this.startup = work.catch(() => {});
     return work;
   }
-  start({ wake = false, hold = false, invokedAtMs } = {}) {
+  start({ wake = false, hold = false, timed = false, invokedAtMs } = {}) {
     if (this.requested) return this.startup;
-    this.captureDeadline = wake ? this.now() + this.wakeMaximumSeconds * 1000 : null;
+    this.timed = timed;
+    this.captureDeadline = timed ? this.now() + 120000 : wake ? this.now() + this.wakeMaximumSeconds * 1000 : null;
     this.muteDeadline = null;
     this.wakeReturn.reset();
     if (!wake) this.wakeMode = 'off';
@@ -182,7 +184,7 @@ export class EngineOwner {
   }
   async setGatewayConnected(value) {
     this.gatewayConnected = value === true;
-    if (value && !this.requested && (this.failure?.code.startsWith('gateway_') || ['pairing_required', 'pairing_failed'].includes(this.failure?.code))) {
+    if (value && !this.requested && (this.failure?.code === 'scope_mismatch' || this.failure?.code.startsWith('gateway_') || ['pairing_required', 'pairing_failed'].includes(this.failure?.code))) {
       const epoch = this.epoch;
       await this.mediaCleanup;
       if (epoch !== this.epoch || !this.gatewayConnected || this.mediaFault) return;
@@ -238,6 +240,13 @@ export class EngineOwner {
     // Never substitute whole-session abort, provider-turn completion or Stop.
     return { outcome: 'unavailable', reason: 'exact_request_control_unavailable' };
   }
+  setPresentation(enabled) {
+    this.presentation = enabled;
+    this.transcript.clear();
+    this.lastResult = '';
+    this.answer = this.transcript.getAnswer();
+    this.render();
+  }
   dismissResult() {
     this.lastResult = ''; this.actions.dismiss();
     this.transcript.clearAnswer(); this.answer = this.transcript.getAnswer();
@@ -245,7 +254,7 @@ export class EngineOwner {
     this.render();
   }
   controls() {
-    return { callRequested: this.requested, inputMuted: this.muteConfirmed,
+    return { presentation: this.presentation, wakeAvailable: !!this.launchWake, callRequested: this.requested, inputMuted: this.muteConfirmed,
       inputMuteRequested: this.muted, speechQuiet: this.outputMuteConfirmed,
       speechQuietRequested: this.outputMuted, workStatus: 'unknown',
       cancelAvailable: false, lastResult: this.lastResult,
@@ -283,13 +292,16 @@ export class EngineOwner {
       this.muted = true; this.engine?.mute(true);
     }
     const acceptedText = this.transcript.accept(data);
-    if (acceptedText && data.type.startsWith('output.text.')) this.answer = this.transcript.getAnswer();
-    if (acceptedText && data.type === 'output.text.done') this.lastResult = this.transcript.get().assistant;
-    if (this.launchWake && !this.holdMode && this.wakeReturn.accept(data, acceptedText)
+    if (this.presentation) {
+      this.transcript.clear();
+    }
+    if (!this.presentation && acceptedText && data.type.startsWith('output.text.')) this.answer = this.transcript.getAnswer();
+    if (!this.presentation && acceptedText && data.type === 'output.text.done') this.lastResult = this.transcript.get().assistant;
+    if (this.launchWake && !this.holdMode && !this.timed && this.wakeReturn.accept(data, acceptedText)
         && this.active && !this.muted && !this.muteConfirmed) {
       void this.returnToStandby(); return;
     }
-    this.actions.accept(data);
+    if (data.type !== 'transcript.done' || acceptedText) this.actions.accept(data);
     const phases = { 'transcript.delta': 'listening', 'transcript.done': 'thinking',
       'output.audio.started': 'acting', 'output.audio.done': 'listening',
       'output.text.delta': 'acting', 'output.text.done': 'listening',
@@ -326,7 +338,8 @@ export class EngineOwner {
     }
     const idleMode = !this.wakeReturn.seconds ? 'idle return off'
       : this.wakeReturn.blocked ? 'idle return paused · hard limit still active' : `${this.wakeReturn.seconds}s idle return`;
-    const mode = this.requested && this.wakeMode !== 'off'
+    const mode = this.requested && this.timed ? ' · ends in ' + Math.max(0, Math.ceil((this.captureDeadline - this.now()) / 1000)) + 's'
+      : this.requested && this.wakeMode !== 'off'
       ? ` · ${this.wakeMode === 'one-request' ? 'returns to standby' : idleMode}` : '';
     const connecting = this.requested && !this.active;
     const waitingGateway = !this.gatewayConnected && !this.requested && !this.failure && !this.standby && !this.standbyStarting;

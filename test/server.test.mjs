@@ -34,7 +34,8 @@ test('real servers isolate controls and clear hello metadata without starting au
     const sdk = join(root, 'sdk.mjs');
     await writeFile(sdk, `import {readFile} from 'node:fs/promises';
       export class GatewayClient {
-        constructor(opts) { this.opts=opts; if(opts.mode!=='ui') throw Error('Expected UI pairing'); }
+        constructor(opts) { this.opts=opts;
+          if(process.env.OPENCLAW_VOICE_INSTANCE==='test' && opts.scopes.join(',')!=='operator.read,operator.talk') throw Error('Scope drift'); if(opts.mode!=='ui') throw Error('Expected UI pairing'); }
         async start() { let last='', reading=false; this.timer=setInterval(async()=>{
           if(reading)return; reading=true;
           try {
@@ -42,7 +43,7 @@ test('real servers isolate controls and clear hello metadata without starting au
           const data=JSON.parse(event); last=event;
           if(data.type==='close')this.opts.onClose();
           else if(data.type==='error')this.opts.onConnectError(Object.assign(Error('synthetic-secret'),{details:{code:data.code}}));
-          else this.opts.onHelloOk(data);
+          else this.opts.onHelloOk({...data, auth:{role:'operator',scopes:['operator.read','operator.talk'],...data.auth}});
           } finally { reading=false; }
         },20); }
         async stopAndWait(){clearInterval(this.timer);}
@@ -88,7 +89,7 @@ while not select.select([sys.stdin], [], [], 0.1)[0]: print('{"event":"heartbeat
       const base = name === 'default' ? 'openclaw-voice' : 'openclaw-voice-test';
       const options = join(root, 'config', base); await mkdir(options, { recursive: true });
       await writeFile(join(options, 'config.json'), JSON.stringify({ openclawConfig: config, gatewaySdk: sdk,
-        python: detector, wake: { enabled: name === 'test' },
+        scopeProfile: name === 'test' ? 'restricted' : 'standard', python: detector, wake: { enabled: name === 'test' },
         destinations: [{id:'secondary',label:'Synthetic secondary context',sessionKey:'agent:secondary:main'}] }));
       const event = join(root, `${name}.json`); events.push(event);
       await publishEvent(event, { auth: { method: 'device-token', role: 'operator', deviceToken: 'synthetic-secret' }, server: { connId: name } });
@@ -107,6 +108,13 @@ while not select.select([sys.stdin], [], [], 0.1)[0]: print('{"event":"heartbeat
       assert.ok(!JSON.stringify(state).includes('synthetic-secret'));
       assert.ok(!output.includes('synthetic-secret'));
     }
+    await publishEvent(events[1], {auth:{scopes:['operator.read']}});
+    await until(sockets[1], s => !s.connected && s.errorCode === 'scope_mismatch');
+    await publishEvent(events[1], {auth:{scopes:['operator.read','operator.talk','operator.admin']}});
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal((await request(sockets[1])).connected, false);
+    await publishEvent(events[1], {auth:{role:'operator'}});
+    await until(sockets[1], s => s.connected && s.destination?.state === 'ready');
     for (const command of ['quiet', 'resume-speech', 'dismiss-result']) {
       const state = await request(sockets[1], command);
       assert.equal(state.ok, true); assert.equal(state.requested, false); assert.equal(state.active, false);
@@ -156,8 +164,8 @@ while not select.select([sys.stdin], [], [], 0.1)[0]: print('{"event":"heartbeat
     await until(sockets[1], state => state.status === 'idle');
     assert.equal((await request(sockets[1])).wakeMode, 'off');
     await request(sockets[1], 'stop');
-    for (const command of ['toggle', 'standby-conversation', 'hold-start']) {
-      assert.equal((await request(sockets[1], command, { invokedAtMs: 1 })).ok, false);
+    for (const command of ['talk-timed', 'toggle', 'standby-conversation', 'hold-start']) {
+      assert.equal((await request(sockets[1], command, { invokedAtMs: 1 })).startFailure.code, 'activation_blocked');
     }
     assert.equal((await request(sockets[1])).standby, false);
     for (const type of ['close', 'error']) {

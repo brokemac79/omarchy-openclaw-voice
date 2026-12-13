@@ -82,6 +82,15 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   if (options.holdRelease !== undefined && !['mute', 'end'].includes(options.holdRelease)) {
     throw new Error('holdRelease must be mute or end.');
   }
+  if (options.reviewBeforeSend !== undefined && options.reviewBeforeSend !== false) {
+    throw new Error('Review before sending is unavailable on streaming Talk. Voice was not started.');
+  }
+  if (options.scopeProfile !== undefined && !['standard', 'restricted'].includes(options.scopeProfile)) {
+    throw new Error('Unknown voice scope profile.');
+  }
+  if (options.scopeProfile === 'restricted' && instance.name === 'default') {
+    throw new Error('Use a separately paired test instance for restricted voice scopes.');
+  }
   const wakeMaximumSeconds = options.wake?.maximumSeconds ?? 600;
   if (!Number.isSafeInteger(wakeMaximumSeconds) || wakeMaximumSeconds < 30 || wakeMaximumSeconds > 3600) {
     throw new Error('wake.maximumSeconds must be 30–3600 whole seconds.');
@@ -89,6 +98,7 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   const wakeInactivitySeconds = inactivitySeconds(options.wake?.inactivitySeconds);
   return {
     instance,
+    restricted: options.scopeProfile === 'restricted',
     ...resolveGateway(openclaw, env),
     sdk: options.gatewaySdk || join(home, '.local/share/openclaw-node/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js'),
     python: options.python || '/usr/bin/python3',

@@ -52,6 +52,8 @@ export async function createState(directory) {
       const user = active ? String(transcript.user || '').slice(-TRANSCRIPT_LIMIT) : '';
       const assistant = active ? String(transcript.assistant || '').slice(-TRANSCRIPT_LIMIT) : '';
       const next = { companionVersion: "0.7.0", status, text: caption, user, assistant,
+        presentation: controls.presentation === true,
+        wakeAvailable: controls.wakeAvailable === true,
         callRequested: controls.callRequested === true,
         inputMuted: controls.inputMuted === true, inputMuteRequested: controls.inputMuteRequested === true,
         speechQuiet: controls.speechQuiet === true, speechQuietRequested: controls.speechQuietRequested === true,

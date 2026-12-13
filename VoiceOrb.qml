@@ -80,7 +80,7 @@ Item {
   // fullscreen overlay, so a stuck orb sits on top of everything with no
   // obvious way to clear it. Treat a very old status as no status.
   //
-  // A five-second heartbeat makes stale active state disappear after a crash.
+  // A two-second heartbeat makes stale active state disappear after a crash.
   readonly property bool fresh: updatedAt > 0 && (nowSeconds - updatedAt) < 8
                               && (status !== "error" || nowSeconds - errorAt < 15)
 

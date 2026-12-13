@@ -1,6 +1,8 @@
+import { lockGuard } from './lock-guard.mjs';
+import { setupReport } from './setup-report.mjs';
 import { join } from 'node:path';
 import { loadGatewaySdk } from './gateway-sdk.mjs';
-import { createConnectionStatus } from './gateway-connection.mjs';
+import { createConnectionStatus, voiceScopes, restrictedGrant } from './gateway-connection.mjs';
 import { loadConfig } from './config.mjs';
 import { createState } from './state.mjs';
 import { launchEngine } from './native-engine.mjs';
@@ -32,13 +34,13 @@ const status = () => ({ connected, requested: owner.requested, active: owner.act
   syntheticSilence, engine: 'gstreamer', model: MODEL, instance: config.instance.name,
   gatewayConnection: connection.get(), gatewaySdk, diagnostics: owner.readiness.snapshot(), ...native.get() });
 // Acquire control before updating the orb, so a second daemon cannot reset it.
-let stoppedAt = -Infinity;
+let stoppedAt = -Infinity, guard, lockTimer;
 const control = await listenControl(runtime, async (command, invocation = {}) => {
   if (!owner || shuttingDown) throw new Error('Voice is not ready.');
-  if (['toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command)
-      && owner.phase === 'stopping') throw new Error('Wait for microphone release.');
-  if (['toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command)
-      && invocation.invokedAtMs <= stoppedAt) throw new Error('Activation superseded by Stop.');
+  const activation = ['talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
+  if (activation && (guard?.blocked || owner.phase === 'stopping' || invocation.invokedAtMs <= stoppedAt)) {
+    return { ...status(), startFailure: failureDetails(new VoiceError('activation_blocked')) };
+  }
   switch (command) {
     case 'status': return status();
     case 'destinations': await destinations.refresh(); return destinations.snapshot();
@@ -69,6 +71,12 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
     case 'select-destination':
       try { await destinations.select(invocation.destinationId); return { ...status(), selectionChanged: true }; }
       catch (error) { return { ...status(), selectionChanged: false, selectionFailure: failureDetails(error) }; }
+    case 'hide-text': owner.setPresentation(true); return status();
+    case 'show-text':
+      if (guard?.blocked || owner.requested || owner.standby || owner.standbyStarting) throw new Error('End voice first.');
+      owner.setPresentation(false); return status();
+    case 'setup-check': return setupReport({ connected, session, audio: audio.snapshot(),
+      destination: destinations.snapshot().destination.state });
     case 'diagnostics': return { ...owner.readiness.snapshot(), ready: owner.active,
       gatewayConnected: connected, errorCode: owner.failure?.code ?? null, startupStage: owner.startupStage };
     case 'preflight':
@@ -78,6 +86,14 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
         return { ready: true, ...await session.preflight() };
       }
       catch (error) { return { ready: false, failure: failureDetails(error) }; }
+    case 'talk-timed':
+      if (!connected || owner.requested || owner.standby || owner.standbyStarting || owner.mediaFault
+          || owner.reviewRequired || audio.occupied || destinations.switching
+          || destinations.snapshot().destination.state !== 'ready') {
+        return { ...status(), startFailure: failureDetails(new VoiceError('mode_switch_blocked')) };
+      }
+      void owner.start({ timed: true, invokedAtMs: invocation.invokedAtMs });
+      return status();
     case 'toggle':
       if (owner.requested || owner.standby || owner.standbyStarting) await owner.stop();
       else if (owner.reviewRequired && owner.lastInputMode === 'hold') return { ...status(), startFailure: failureDetails(new VoiceError('mode_switch_blocked')) };
@@ -121,9 +137,16 @@ const client = new GatewayClient({
   url: config.gatewayUrl, deviceAuthScope: config.gatewayUrl,
   ...config.gatewayAuth,
   clientName: 'gateway-client', clientDisplayName: 'OpenClaw Voice', clientVersion: '0.7.0', mode: 'ui',
-  scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals'],
+  scopes: voiceScopes(config.restricted),
   minProtocol: 4, maxProtocol: 4,
-  onHelloOk: hello => { connection.accept(hello); connected = true; destinations.setConnected(true); owner.setGatewayConnected(true); },
+  onHelloOk: hello => {
+    if (config.restricted && !restrictedGrant(hello?.auth)) {
+      connection.clear(); connected = false;
+      destinations.setConnected(false); owner.setGatewayConnected(false);
+      void owner.fail(new VoiceError('scope_mismatch'));
+      return;
+    }
+    connection.accept(hello); connected = true; destinations.setConnected(true); owner.setGatewayConnected(true); },
   onConnectError: error => {
     connection.clear(); connected = false; destinations.setConnected(false); owner.setGatewayConnected(false);
     if (!shuttingDown) void owner.fail(gatewayFailure(error));
@@ -175,7 +198,7 @@ await audio.load();
 owner = new EngineOwner({ session, native,
   wakeInactivitySeconds: config.wake?.inactivitySeconds ?? 30,
   wakeMaximumSeconds: config.wake?.maximumSeconds,
-  canReturnToWake: () => connected && !shuttingDown && !audio.occupied && !destinations.switching
+  canReturnToWake: () => !guard?.blocked && connected && !shuttingDown && !audio.occupied && !destinations.switching
     && destinations.snapshot().destination.state === 'ready',
   getDestination: () => destinations.snapshot(), getAudio: () => audio.snapshot(), getHold: () => hold?.snapshot(),
   onStopped: () => { destinations.endCall(); if (!audio.occupied) audio.binding = null; },
@@ -192,6 +215,17 @@ hold = new HoldInput({ owner, releaseBehavior: config.holdRelease,
     && destinations.snapshot().destination.state === 'ready' && !owner.mediaFault && owner.phase !== 'stopping',
 });
 owner.setGatewayConnected(false);
+if (process.env.OPENCLAW_VOICE_LOCK_GUARD === '1') {
+  guard = lockGuard(async () => {
+    stoppedAt = Number(process.hrtime.bigint()) / 1e6;
+    hold.cancel();
+    owner.setPresentation(true);
+    await Promise.all([owner.stop(), audio.stopCheck()]);
+  });
+  await guard.refresh();
+  lockTimer = setInterval(() => { void guard.refresh(); }, 2000);
+  lockTimer.unref();
+}
 const holdTimer = setInterval(() => hold.tick(), 100);
 holdTimer.unref();
 const healthTimer = setInterval(() => {
@@ -215,7 +249,7 @@ audioTimer.unref();
 void audio.refresh();
 async function shutdown(code = 0) {
   if (shuttingDown) return;
-  shuttingDown = true; clearInterval(healthTimer); clearInterval(destinationTimer); clearInterval(audioTimer); clearInterval(holdTimer);
+  shuttingDown = true; clearInterval(lockTimer); clearInterval(healthTimer); clearInterval(destinationTimer); clearInterval(audioTimer); clearInterval(holdTimer);
   // systemd also kills the whole control group if a provider cleanup stalls.
   await audio.stopCheck(); await owner.stop();
   // A cancelled launch can still be waiting for the worker's ready event.

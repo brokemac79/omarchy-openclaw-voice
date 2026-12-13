@@ -1,5 +1,28 @@
 # Omarchy OpenClaw Voice
 
+### 0.7 candidate (not a published release)
+
+Right-click for Hold, **Start Talk · 2 min** (immediate remote conversation),
+or **Arm local standby** (configured detector only). The two new actions
+require a connected, idle 0.7 companion. The normal launcher still starts on
+demand. End voice has its own control path. L = local standby, M = input
+muted with capture still open, ● = call requested, ? = state unknown.
+A missing mute acknowledgement ends voice. See [wake limits](docs/WAKE-WORD.md).
+
+**Check setup** or `openclaw-voice setup-check` does not start the service
+or reserve a voice session. It checks the default installation and asks a
+running companion to read Gateway configuration and provider readiness.
+The exact model is unverified until a real reservation. **Hide & clear text**
+discards current captions and answers. End voice before showing future text.
+The installer enables a two-second logind LockedHint poll; locked or unreadable
+sessions disarm audio and hide text. Unlock does not restart audio. This is
+not instantaneous and depends on the locker updating logind. Manual units
+must set `OPENCLAW_VOICE_LOCK_GUARD=1` for this protection.
+
+Streaming Talk cannot guarantee draft review (#31); setting `reviewBeforeSend`
+to true refuses startup rather than transmitting before confirmation. See
+[request limits](docs/ACTION-PROGRESS.md) and [scope testing](docs/PERMISSIONS.md).
+
 **v0.6.1 - voice lifecycle and privacy fixes.** This full release hardens audio
 and test-tone shutdown, preserves continuing hold replies and keeps private
 configuration values out of errors and audio-worker environment inheritance.

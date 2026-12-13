@@ -1,3 +1,13 @@
+const limited = ['operator.read', 'operator.talk'];
+export const voiceScopes = restricted => restricted ? [...limited]
+  : ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals'];
+
+export function restrictedGrant(auth) {
+  return auth?.role === 'operator' && Array.isArray(auth.scopes)
+    && limited.every(scope => auth.scopes.includes(scope))
+    && auth.scopes.every(scope => limited.includes(scope));
+}
+
 // The complete hello contains credentials. Retain only this private status projection.
 const text = value => typeof value === 'string' && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value) ? value : null;
 export function createConnectionStatus(now = Date.now) {

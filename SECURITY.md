@@ -1,5 +1,11 @@
 # Security and privacy
 
+0.7 candidate: see the README for the installed logind lock guard, optional
+restricted test profile, and timed Talk (an explicit start independent of
+the normal wake toggle). Setup checks compare installed files to hashes made
+at companion install; these detect drift, not authenticity or active in-memory
+code. They probe the default worker with --check only, not physical devices.
+
 The service accepts launcher commands through a Unix socket with mode `0600`
 in a `0700` user runtime directory. There is no TCP listener, web page, browser
 capability token or HTTP control API. One service owns the socket and one audio

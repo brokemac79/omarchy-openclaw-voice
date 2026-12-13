@@ -33,6 +33,7 @@ try:
         receipt = root / 'commands.jsonl'
         control = root / "fake control 'literal;args'"
         control.write_text('#!/usr/bin/python3\nimport json,sys\nfrom pathlib import Path\n'
+                           'if sys.argv[1] == "setup-check": print(json.dumps({"daemon":"reachable","gateway":"connected","private":"fixture-secret"}))\n'
                            'with Path(' + repr(str(receipt)) + ').open("a") as out: out.write(json.dumps(sys.argv[1:])+"\\n")\n')
         control.chmod(0o700)
         qml = '''import QtQuick
@@ -59,7 +60,11 @@ ShellRoot {
       panel.voiceState = ({callRequested:false, text:"Device pairing required", recoveryAction:"Approve this device in OpenClaw, then start voice again."});
       if (panel.inCall || panel.invoke("quiet") || !panel.voiceState.recoveryAction) failures++;
       if (panel.implicitHeight > 620 || panel.implicitHeight < 200) failures++;
+    } else if (index === 3) {
+      panel.busy = false;
+      if (!panel.invoke("setup-check")) failures++;
     } else {
+      if (!panel.report.includes("reachable") || panel.report.includes("fixture-secret")) failures++;
       panel.visible = false;
       console.log("CONTROLS_QML_RESULT " + failures); Qt.quit();
     }
@@ -71,7 +76,7 @@ ShellRoot {
                                 capture_output=True, text=True, timeout=10)
         output = result.stdout + result.stderr
         commands = [json.loads(line) for line in receipt.read_text().splitlines()] if receipt.exists() else []
-        if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop']]
+        if (result.returncode or 'CONTROLS_QML_RESULT 0' not in output or commands != [['quiet'], ['mute'], ['stop'], ['setup-check']]
                 or any(error in output for error in ('ReferenceError', 'TypeError', 'Failed to load configuration'))
                 or (capture and not Path(capture).is_file())):
             print(output)
