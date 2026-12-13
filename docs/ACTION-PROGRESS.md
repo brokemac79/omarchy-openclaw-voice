@@ -20,7 +20,15 @@ action start and completion are unverified. A subsequent response, provider
 terminal event or tool event for that turn shows **Outcome unknown**. An
 acknowledgment never produces Working, Completed or Cancelled.
 
-The existing speech status says **Responding** while OpenClaw sends a reply.
+In ordinary and timed Talk, a correlated final user transcript starts a local
+**Waiting for reply** clock. After two seconds it shows elapsed time since
+transcription, not an ETA. If audio or partial text has started but goes quiet
+for five seconds, **Reply paused** shows the age of that input. Final reply
+text or a provider turn boundary can end the indicator even for a short
+acknowledgement. It cannot track work beyond that boundary. Hide text
+suppresses the indicator; it never retries, extends capture or plays audio.
+
+The speech status says **Responding** while OpenClaw sends a reply.
 Speech captions and action observations remain separate. A provider's statement
 that an action succeeded is still a caption, not execution evidence.
 

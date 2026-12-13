@@ -92,7 +92,8 @@ Item {
   readonly property bool orbVisible: showOrb && awake
   readonly property bool conversationVisible: awake && ["listening", "thinking", "acting", "confirm", "input-muted"].includes(status)
   readonly property string statusText: ({
-    listening: label.startsWith("Microphone muted") ? "Ready · Input muted" : label.startsWith("Talk ready") ? "Ready · Listening" : "Listening", thinking: "Thinking", acting: "Responding",
+    listening: label.startsWith("Microphone muted") ? "Ready · Input muted" : label.startsWith("Talk ready") ? "Ready · Listening" : "Listening", thinking: label.startsWith("Microphone muted") ? "Input muted"
+      : label.startsWith("Heard ") || label.startsWith("Waiting for reply") ? "Talk · Mic on" : "Thinking", acting: "Responding",
     confirm: "Confirmation needed", error: "Voice unavailable",
     checking: label,
     standby: "Standby · Local microphone", preparing: "Preparing voice · Please wait", connecting: "Connecting · Wait for Talk", stopping: "Stopping · Releasing microphone"
@@ -303,7 +304,7 @@ Item {
           Text {
             width: parent.width
             visible: root.label !== "" && (root.status === "error" || root.status === "standby" || root.status === "preparing"
-                     || root.status === "input-muted" || root.status === "connecting" || root.label.includes("Hold") || root.label.includes("standby") || root.label.includes("open conversation"))
+                     || root.status === "thinking" || root.status === "input-muted" || root.status === "connecting" || root.label.includes("Hold") || root.label.includes("standby") || root.label.includes("open conversation"))
             text: root.label
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap

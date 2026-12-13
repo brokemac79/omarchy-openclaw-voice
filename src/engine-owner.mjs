@@ -28,7 +28,7 @@ export class EngineOwner {
     this.outputMuted = this.outputMuteConfirmed = false;
     this.lastResult = '';
     this.answer = this.transcript.getAnswer();
-    this.actions = new ActionProgress();
+    this.actions = new ActionProgress(now);
     this.reviewRequired = false;
     this.readiness = new Readiness(now); this.failure = null; this.lastFailure = null; this.gatewayConnected = true;
     this.startupStage = null; this.captureReady = false;
@@ -100,7 +100,7 @@ export class EngineOwner {
     this.requested = true; this.muted = this.muteConfirmed = this.holdMode;
     this.outputMuted = this.outputMuteConfirmed = false;
     this.lastResult = '';
-    this.actions.clear();
+    this.lastOutput = 0; this.actions.clear();
     this.reviewRequired = true;
     this.transcript.clear();
     this.answer = this.transcript.getAnswer();
@@ -311,7 +311,7 @@ export class EngineOwner {
     const phases = { 'transcript.delta': 'listening', 'transcript.done': 'thinking',
       'output.audio.started': 'acting', 'output.audio.done': 'listening',
       'output.text.delta': 'acting', 'output.text.done': 'listening',
-      'turn.ended': 'listening', 'tool.call': 'acting' };
+      'turn.ended': 'listening', 'turn.cancelled': 'listening', 'tool.call': 'thinking' };
     if (phases[data.type]) this.phase = phases[data.type];
     this.caption = { listening: 'Listening', thinking: 'Thinking', acting: 'OpenClaw is responding' }[this.phase] || this.caption;
     this.render();
@@ -361,9 +361,11 @@ export class EngineOwner {
     const startupText = ({ 'native-worker': 'Preparing local voice worker', 'voice-checks': 'Checking voice configuration',
       'provider-session': 'Preparing voice session', 'audio-setup': 'Preparing microphone and playback',
       'connection-exchange': 'Connecting voice transport', 'talk-connection': 'Waiting for microphone and Talk readiness' })[this.startupStage];
-    this.native.set(preparing ? 'preparing' : connecting || waitingGateway ? 'connecting' : this.phase,
+    const wait = this.active && !this.presentation ? this.actions.waitLabel(this.lastOutput) : '';
+    const caption = this.muteConfirmed ? 'Microphone muted' + (wait ? ' · ' + wait : '') : wait || this.caption;
+    this.native.set(preparing ? 'preparing' : connecting || waitingGateway ? 'connecting' : wait ? 'thinking' : this.phase,
       (connecting ? startupText || 'Connecting to OpenClaw — wait for Talk' : waitingGateway ? 'Connecting to Gateway · Microphone off'
-        : this.muteConfirmed ? 'Microphone muted' : this.caption) + mode,
+        : caption) + mode,
       this.transcript.get(), this.controls());
   }
   checkHealth() {

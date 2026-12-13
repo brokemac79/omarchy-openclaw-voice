@@ -28,12 +28,13 @@ try:
 import { EngineOwner } from OWNER;
 import { createState } from STATE;
 const native = await createState(RUNTIME);
-const owner = new EngineOwner({ native, session: {close: async()=>{}},
+let now = 100; const owner = new EngineOwner({ native, now: () => now, session: {close: async()=>{}},
   launch: async()=>({start:async()=>{},close:async()=>{},quiet(){}}) });
 const states = [], take = () => states.push(native.get());
 await owner.start(); owner.talk({type:'session.ready'});
 owner.telemetry({active:true,captureReady:true,input:0,output:0});
-owner.talk({type:'transcript.done',seq:1,turnId:'fixture-first',payload:{text:'Synthetic request.'}}); take();
+owner.talk({type:'transcript.done',seq:1,turnId:'fixture-first',payload:{text:'Synthetic request.'}});
+now += 51000; owner.telemetry({active:true,captureReady:true,input:0,output:0}); take();
 owner.talk({type:'output.text.delta',seq:2,turnId:'fixture-first',payload:{text:'Synthetic acknowledgment.'}}); take();
 owner.talk({type:'output.text.done',seq:3,turnId:'fixture-first',payload:{text:'Synthetic final text.'}});
 owner.talk({type:'turn.ended',seq:4,turnId:'fixture-first',payload:{status:'completed'}});
@@ -69,6 +70,7 @@ ShellRoot {
         || state.lastResult !== wanted.lastResult || state.workStatus !== "unknown"
         || standalone.summary !== "Voice turn 1 · Outcome unknown") throw Error("Action evidence mismatch");
     if (index === 0 && view.actionCards[0].status !== "heard") throw Error("Heard missing");
+    if (index === 0 && (view.statusText !== "Talk · Mic on" || view.label !== "Waiting for reply · 51s")) throw Error("Missing wait indicator");
     if (index === 1 && (view.statusText !== "Responding" || view.actionCards[0].status !== "unknown")) throw Error("Speech misrepresented as work");
     if (index === 2 && (view.conversationVisible || !state.lastResult || state.actionCards[0].status !== "unknown")) throw Error("End lost fallback");
     if (index === 3 && (state.actionCards.length || state.lastResult)) throw Error("New call retained previous results");

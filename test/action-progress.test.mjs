@@ -88,3 +88,42 @@ test('Quiet, stop, failure and a fresh call keep observations separate from rece
     await owner.stop();
   }
 });
+
+test('wait clock follows correlated speech only and cannot imply host progress', () => {
+  let now = 100;
+  const progress = new ActionProgress(() => now);
+  progress.accept(heard(1));
+  assert.equal(progress.waitLabel(0), 'Heard · Waiting for reply');
+  now += 51000;
+  progress.accept(response('tool.call', 2));
+  progress.accept(response('turn.ended', 3, 'other'));
+  progress.accept(heard(1));
+  assert.equal(progress.waitLabel(0), 'Waiting for reply · 51s');
+  progress.accept(response('output.text.delta', 4));
+  assert.equal(progress.waitLabel(0), '');
+  now += 6000;
+  assert.equal(progress.waitLabel(now), '');
+  assert.equal(progress.waitLabel(0), 'Heard 57s ago · Reply paused');
+  progress.accept(response('output.text.done', 5));
+  assert.equal(progress.waitLabel(0), '');
+  progress.accept(heard(6, 'second'));
+  assert.match(progress.waitLabel(0), /^Heard ·/);
+  progress.accept(response('turn.cancelled', 7, 'second'));
+  assert.equal(progress.waitLabel(0), '');
+});
+
+test('audio before transcription, late finals, dismissal and shutdown do not leave a stuck wait', () => {
+  let now = 100;
+  const p = new ActionProgress(() => now);
+  p.accept(response('output.audio.started', 1)); p.accept(heard(2));
+  assert.equal(p.waitLabel(0), '');
+  now += 8000;
+  assert.match(p.waitLabel(0), /paused/);
+  p.accept(response('turn.ended', 3));
+  p.accept(heard(4));
+  assert.equal(p.waitLabel(0), '');
+  p.accept(heard(5, 'next')); p.dismiss();
+  assert.equal(p.waitLabel(0), '');
+  p.accept(heard(6, 'last')); p.end();
+  assert.equal(p.waitLabel(0), '');
+});
