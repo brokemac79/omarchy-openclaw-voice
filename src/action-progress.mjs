@@ -12,8 +12,9 @@ export class ActionProgress {
     this.nextNumber = 1; this.earlierUnknown = 0; this.untracked = false;
   }
   accept(event) {
+    const text = event.payload?.text ?? event.payload?.transcript ?? event.payload?.delta;
     const heard = event.type === 'transcript.done' && (!event.payload?.role || event.payload.role === 'user')
-      && typeof event.payload?.text === 'string' && event.payload.text.trim().length > 0;
+      && typeof text === 'string' && text.trim().length > 0;
     if (!heard && !responseTypes.has(event.type)) return;
     // Do not guess turn association from text, arrival order or a shared session.
     if (typeof event.turnId !== 'string' || !event.turnId.trim() || event.turnId.length > 256

@@ -49,6 +49,25 @@ test('final user command ends Talk before local standby and retains the received
   await f.owner.stop(); assert.equal(f.held(), 0);
 });
 
+test('timed Talk stops rather than rearming a configured detector', async () => {
+  const f = fixture(); await f.owner.start({ timed: true }); f.telemetry();
+  f.event('transcript.done', 'Return to standby'); await tick();
+  f.at(119999, { input: 0.9 }); assert.equal(f.owner.requested, true);
+  f.at(120000, { input: 0.9 }); await tick();
+  assert.equal(f.held(), 0); assert.equal(f.owner.standby, false);
+});
+
+test('hard deadline ends noisy wake calls even with uncorrelated events or mute', async () => {
+  for (const muted of [true, false]) {
+    const f = fixture({ wakeMaximumSeconds: 60 }); await f.wake();
+    f.owner.talk({ type: 'turn.started' });
+    if (muted) f.owner.mute();
+    f.at(59999, { input: 0.7, muted }); assert.equal(f.owner.requested, true);
+    f.at(60000, { input: 0.7, muted }); await tick();
+    assert.equal(f.held(), 0); assert.equal(f.owner.standby, false);
+  }
+});
+
 test('partial transcripts, assistant speech, tool text and quoted or negated commands do not end voice', async () => {
   const f = fixture(); await f.wake();
   f.event('transcript.delta', 'return to standby');
@@ -122,14 +141,16 @@ test('configured duration and 0=disabled work; voice commands remain available w
   for (const seconds of [60, 0]) {
     const f = fixture({ wakeInactivitySeconds: seconds }); await f.wake();
     f.at(30000); assert.equal(f.owner.requested, true);
-    if (seconds) { f.at(60000); } else { f.at(3600000); f.event('transcript.done', 'Return to standby'); }
+    if (seconds) { f.at(60000); } else { f.at(599999); f.event('transcript.done', 'Return to standby'); }
     await tick(); await f.owner.startup; assert.equal(f.owner.standby, true); await f.owner.stop();
   }
 });
 
 test('ordinary click/hold calls have no idle return; voice return needs a configured detector and excludes hold', async () => {
   for (const options of [{}, { hold: true }]) {
-    const f = fixture(); await f.owner.start(options); f.telemetry(); f.at(60000);
+    const f = fixture(); await f.owner.start(options);
+    const input = { muted: !!options.hold };
+    f.telemetry(input); f.at(60000, input);
     assert.equal(f.owner.requested, true);
     f.event('transcript.done', 'Return to standby'); await tick(); await f.owner.startup;
     assert.equal(f.owner.standby, !options.hold); await f.owner.stop();

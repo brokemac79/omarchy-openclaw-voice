@@ -10,7 +10,7 @@ marketplace verification.
 
 The permanent plugin ID is `community.openclaw-voice`. The root bar package
 owns its conversation/status children. The companion requires explicit setup.
-Package, manifest and client versions are `0.6.1`. Later releases must update
+The unreleased package, manifest and client candidate is `0.7.0`. Later releases must update
 them together and use a new tag. Do not move a published release tag.
 
 Versions 0.5.0, 0.6.0 and 0.6.1 are owner-authorized full releases. Release

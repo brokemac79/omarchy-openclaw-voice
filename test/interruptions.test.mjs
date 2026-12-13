@@ -83,3 +83,43 @@ test('uncorrelated cancellation never stops media, aborts another request or inv
   assert.equal(f.owner.controls().lastResult, '');
   assert.equal(f.owner.controls().workStatus, 'unknown');
 });
+
+test('alternate final transcription is heard only once and never proves delivery', async () => {
+  const f = fixture(); await f.owner.start();
+  f.owner.talk({ type: 'transcript.done', turnId: 'first', seq: 4, payload: { transcript: 'Synthetic' } });
+  f.owner.talk({ type: 'transcript.done', turnId: 'late', seq: 3, payload: { text: 'Synthetic' } });
+  assert.deepEqual(f.owner.controls().actionCards, [{ number: 1, status: 'heard' }]);
+  await f.owner.stop(); await f.owner.setGatewayConnected(false); await f.owner.setGatewayConnected(true);
+  assert.deepEqual(f.owner.controls().actionCards, [{ number: 1, status: 'unknown' }]);
+  assert.equal(f.owner.controls().cancelAvailable, false);
+});
+
+test('presentation clears received text and suppresses later captions without concealing input', async () => {
+  const f = fixture(); await f.owner.start();
+  f.owner.talk({ type: 'output.text.done', seq: 1, payload: { text: 'Synthetic first' } });
+  f.owner.setPresentation(true);
+  f.owner.talk({ type: 'transcript.done', seq: 2, payload: { text: 'Synthetic next' } });
+  f.owner.talk({ type: 'output.text.done', seq: 3, payload: { text: 'Synthetic final' } });
+  assert.equal(f.owner.controls().callRequested, true);
+  assert.doesNotMatch(JSON.stringify(f.states.at(-1)), /Synthetic/);
+  await f.owner.stop(); f.owner.setPresentation(false);
+  assert.equal(f.owner.controls().answer.text, '');
+});
+
+test('healthy but contradictory telemetry cannot postpone mute indefinitely', async () => {
+  for (const confirmed of [false, true]) {
+    const f = fixture(); let time = 0; f.owner.now = () => time;
+    await f.owner.start();
+    f.owner.talk({ type: 'session.ready' });
+    f.owner.mute();
+    for (time of [250, 750, 1500]) {
+      f.owner.telemetry({ active: true, captureReady: true, muted: confirmed });
+      f.owner.checkHealth();
+    }
+    await f.owner.cleanup;
+    assert.equal(f.releases(), confirmed ? 0 : 1);
+    assert.equal(f.owner.requested, confirmed);
+    if (!confirmed) assert.equal(f.owner.failure.code, 'mute_unconfirmed');
+    await f.owner.stop();
+  }
+});

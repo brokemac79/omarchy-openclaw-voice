@@ -73,7 +73,7 @@ ShellRoot {
    console.log("HOLD_RELEASE_KEY");phase=3;return;
   }
   if(phase===3&&state.fixtureIndex===2){
-   if(panel.held||indicator.activationState!=="Input muted")throw Error("Keyboard release did not clear press");
+   if(panel.held||indicator.activationState!=="Input muted · capture open")throw Error("Keyboard release did not clear press");
    if(indicator.conversation.replyWords!=="Synthetic reply after release."||!indicator.conversation.conversationVisible){
     if(++waits<10)return;
     throw Error("Continuing reply captions hidden after hold release");

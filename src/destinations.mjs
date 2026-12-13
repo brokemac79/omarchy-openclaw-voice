@@ -99,6 +99,7 @@ export class Destinations {
         item.target = label(node?.displayName) || 'Configured node';
         if (!node || node.connected !== true || node.paired === false) return item;
       } else if (preset.nodeId) return item;
+      item.sessionId = typeof row.sessionId === 'string' && row.sessionId.trim() ? row.sessionId : null;
       item.state = 'ready'; item.binding = { id: preset.id, sessionKey: preset.sessionKey, nodeId: boundNode };
       return item;
     } catch { return item; }

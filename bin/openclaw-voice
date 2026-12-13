@@ -16,6 +16,29 @@ def instance_basename(env):
     return 'openclaw-voice' if name == 'default' else 'openclaw-voice-' + name
 
 
+def build_matches(base, plugin, launcher):
+    import hashlib
+    try:
+        hashes = json.loads((base / 'build.json').read_text())
+        if not isinstance(hashes, dict) or not {'manifest.json', 'VoiceIndicator.qml', 'src/server.mjs',
+                                                'bin/openclaw-voice', 'native/audio.py'} <= hashes.keys():
+            return False
+        for name, expected in hashes.items():
+            if name == 'bin/openclaw-voice':
+                path = launcher
+            elif re.fullmatch(r'(src|native)/[a-zA-Z0-9_-]+[.](mjs|py)|package[.]json', name):
+                path = base / name
+            elif re.fullmatch(r'[a-zA-Z0-9_-]+[.](qml|js)|manifest[.]json', name):
+                path = plugin / name
+            else:
+                return False
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                return False
+        return True
+    except (OSError, ValueError):
+        return None
+
+
 def main():
     invoked_at_ms = time.monotonic() * 1000
     try:
@@ -30,8 +53,8 @@ def main():
         mode = 'stop'
     audio_modes = {'audio-devices', 'select-audio-device', 'audio-speaker-check', 'audio-stop-check'}
     hold_modes = {'hold-start', 'hold-renew', 'hold-release'}
-    if mode not in {'toggle', 'stop', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination', 'status', 'preflight', 'standby-once', 'standby-conversation'} | audio_modes | hold_modes:
-        raise SystemExit('Usage: openclaw-voice [toggle|stop|end-voice|mute|quiet|resume-speech|cancel-request|dismiss-result|diagnostics|destinations|select-destination PRESET_ID|status|preflight|standby-once|standby-conversation|audio-devices|select-audio-device input|output DEVICE_ID|audio-speaker-check|audio-stop-check]')
+    if mode not in {'review', 'hide-text', 'show-text', 'setup-check', 'talk-timed', 'toggle', 'stop', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination', 'status', 'preflight', 'standby-once', 'standby-conversation'} | audio_modes | hold_modes:
+        raise SystemExit('Usage: openclaw-voice [review|hide-text|show-text|setup-check|talk-timed|toggle|stop|end-voice|mute|quiet|resume-speech|cancel-request|dismiss-result|diagnostics|destinations|select-destination PRESET_ID|status|preflight|standby-once|standby-conversation|audio-devices|select-audio-device input|output DEVICE_ID|audio-speaker-check|audio-stop-check]')
     destination_id = sys.argv[2] if mode == 'select-destination' and len(sys.argv) == 3 else None
     if mode == 'select-destination' and (not destination_id or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', destination_id)):
         raise SystemExit('Usage: openclaw-voice select-destination PRESET_ID')
@@ -50,10 +73,10 @@ def main():
 
     def request(command):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(32)
+            client.settimeout(3 if command == 'stop' else 32)
             client.connect(path)
             payload = {'command': command}
-            if command == 'toggle':
+            if command in {'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'}:
                 payload['invokedAtMs'] = invoked_at_ms
             if command == 'select-destination':
                 payload['destinationId'] = destination_id
@@ -79,9 +102,47 @@ def main():
                 raise RuntimeError('Local audio check was refused.')
             if command in hold_modes and data.get('holdAccepted') is not True:
                 raise RuntimeError('Hold input was refused.')
+            if data.get('startFailure'):
+                raise SystemExit('Voice start refused. Review voice controls.')
             return data
 
 
+    if mode == 'setup-check':
+        # Inspect installed files and an already-running daemon only.
+        import shutil
+        data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+        config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+        ui = config / 'omarchy/plugins/community.openclaw-voice/manifest.json'
+        package = data / 'openclaw-voice/package.json'
+        def version(file):
+            try:
+                value = json.loads(file.read_text()).get('version')
+                return value if isinstance(value, str) and re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', value) else None
+            except (OSError, ValueError, AttributeError):
+                return None
+        report = {'ui': version(ui), 'installed': version(package), 'daemon': 'unavailable',
+                  'pactl': bool(shutil.which('pactl')), 'native': 'unknown'}
+        report['filesMatch'] = build_matches(package.parent, ui.parent, Path(__file__)) if basename == 'openclaw-voice' else None
+        worker = data / 'openclaw-voice/native/audio.py'
+        if basename == 'openclaw-voice' and worker.is_file():
+            try:
+                probe = subprocess.run(['/usr/bin/python3', '-B', str(worker), '--check'],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                report['native'] = 'ready' if probe.returncode == 0 else 'check-failed'
+            except (OSError, subprocess.SubprocessError):
+                report['native'] = 'check-failed'
+        try:
+            result = request(mode)
+            report['daemon'] = 'reachable'
+            for key in ('gateway', 'provider', 'destination', 'input', 'output', 'model'):
+                value = result.get(key)
+                report[key] = value if value in ('ready', 'connected', 'disconnected', 'missing',
+                                                 'unverified', 'check-failed') else 'unknown'
+            report['compatible'] = report['ui'] == report['installed'] == result.get('companionVersion') == '0.7.0'
+        except (OSError, ValueError, RuntimeError):
+            report['compatible'] = None
+        print(json.dumps(report))
+        return
     try:
         if mode == 'stop':
             # If control has failed, systemd still owns and can terminate all audio processes.
@@ -92,7 +153,7 @@ def main():
                 # A manually started daemon may be outside systemd's control.
                 # Do not claim its microphone is off without a control acknowledgment.
                 raise RuntimeError('Stopped the systemd service; could not verify another daemon.')
-        elif mode in {'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination'} | audio_modes | hold_modes:
+        elif mode in {'review', 'hide-text', 'show-text', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination'} | audio_modes | hold_modes:
             # In-call controls cannot start a service or reopen a microphone.
             result = request(mode)
         else:
@@ -120,7 +181,7 @@ def main():
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         if mode in {'hold-renew', 'hold-release'}:
             raise SystemExit(1)  # Repeated lease failures must not spam notifications.
-        if mode in {'toggle', 'standby-once', 'standby-conversation'}:
+        if mode in {'talk-timed', 'toggle', 'standby-once', 'standby-conversation'}:
             # A timed-out start may have reached the daemon. Cancel it rather than
             # reporting failure while leaving a microphone running.
             subprocess.run(['systemctl', '--user', 'stop', unit], check=False)

@@ -29,10 +29,18 @@ BarWidget {
   readonly property string controlPath: Instance.controlPath(voiceInstance, voiceControl, Quickshell.env("HOME"))
   readonly property bool configured: voiceBasename !== "" && controlPath !== ""
   function toggleVoice() {
-    runControl("toggle")
+    if (control.running && ["review", "toggle", "talk-timed", "standby-conversation"].includes(control.operation) || controlsState.review?.busy || controlsState.callRequested || status === "standby" || status === "stopping") runControl("stop")
+    else runControl("toggle")
   }
   function runControl(command) {
-    if (!configured || control.running || !["toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
+    if (command === "stop") {
+      if (configured && !voiceStop.running) {
+        if (control.running && ["review", "toggle", "talk-timed", "standby-conversation"].includes(control.operation)) control.running = false
+        voiceStop.running = true
+      }
+      return
+    }
+    if (!configured || voiceStop.running || control.running || !["review", "hide-text", "show-text", "talk-timed", "standby-conversation", "toggle", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations", "audio-devices", "audio-speaker-check"].includes(command)) return
     control.operation = command
     control.destinationId = ""
     control.running = true
@@ -65,7 +73,32 @@ BarWidget {
       : operation === "select-audio-device" ? [root.controlPath, operation, deviceKind, deviceId] : [root.controlPath, operation]
   }
   // A stop must still reach the daemon while a slow start owns `control`.
+  Process {
+    id: voiceStop
+    command: [root.controlPath, "stop"]
+    onExited: (code, status) => {
+      if (code !== 0) { root.status = "stopped"; root.label = "Release unconfirmed — check companion" }
+    }
+  }
   Process { id: audioStop; command: [root.controlPath, "audio-stop-check"] }
+  Process {
+    id: setupCheck
+    command: [root.controlPath, "setup-check"]
+    stdout: SplitParser {
+      onRead: line => {
+        try {
+          const r = JSON.parse(line)
+          const safe = v => ["ready", "missing", "connected", "disconnected", "check-failed", "reachable", "unavailable"].includes(v) ? v : "unknown"
+          controlsView.report = "Companion: " + safe(r.daemon) + " · versions: " + (r.compatible === true ? "match" : r.compatible === false ? "mismatch" : "unknown")
+            + " · files: " + (r.filesMatch === true ? "match" : r.filesMatch === false ? "mismatch" : "unknown")
+            + "\\nGateway: " + safe(r.gateway) + " · provider: " + safe(r.provider)
+            + "\\nInput: " + safe(r.input) + " · output: " + safe(r.output) + " · native: " + safe(r.native)
+            + "\\nModel unverified until a live call."
+        } catch (_) { controlsView.report = "Setup check unavailable." }
+      }
+    }
+    onExited: (code, status) => { if (code !== 0) controlsView.report = "Setup check unavailable." }
+  }
   property var controlsState: ({})
   property alias voiceControls: controlsView
   property alias answerPanel: answerView
@@ -89,7 +122,7 @@ BarWidget {
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     busy: control.running || holdPulse.running || holdRelease.running
     onCommand: (operation, token) => {
       if (!root.configured) return;
@@ -120,7 +153,7 @@ BarWidget {
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     busy: control.running
     onExecute: command => root.runControl(command)
     onSelectDevice: (kind, id) => root.selectAudioDevice(kind, id)
@@ -131,16 +164,20 @@ BarWidget {
     id: answerView
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     onLinkRequested: url => Qt.openUrlExternally(url)
     WlrLayershell.namespace: root.voiceBasename + "-answer"
   }
   VoiceControls {
     id: controlsView
+    reviewPath: root.voiceRuntime ? root.voiceRuntime + "/control.sock" : ""
+    onCheckSetup: {
+      if (!setupCheck.running) { report = "Checking without audio…"; setupCheck.running = true }
+    }
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     voiceState: root.controlsState
     configured: root.configured
-    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 20 && root.status !== "stopped"
+    current: root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt < 8 && root.status !== "stopped"
     busy: control.running
     onExecute: command => root.runControl(command)
     onSelectDestination: id => root.selectDestination(id)
@@ -153,15 +190,17 @@ BarWidget {
   property string status: "stopped"
   property string label: ""
   property real updatedAt: 0
-  readonly property string activationState: updatedAt === 0 || status === "stopped" ? "Unknown"
+  readonly property string activationState: voiceStop.running ? "Stopping" : updatedAt === 0 || status === "stopped" ? "Unknown"
+    : controlsState.callRequested && controlsState.inputMuted ? "Input muted · capture open"
+    : status === "review" ? (controlsState.review?.phase === "recording" ? "Local recording" : "Draft")
     : status === "checking" ? "Local audio check" : status === "input-muted" ? "Input muted"
     : status === "standby" ? "Standby" : status === "preparing" ? "Preparing voice" : status === "connecting" ? "Connecting" : status === "stopping" ? "Stopping"
     : ["listening", "thinking", "acting", "confirm"].includes(status) ? "Talk"
     : status === "idle" ? "Off" : "Unavailable"
   Timer {
-    interval: 5000; running: true; repeat: true
+    interval: 1000; running: true; repeat: true
     onTriggered: {
-      if (root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt > 20) {
+      if (root.updatedAt > 0 && Date.now() / 1000 - root.updatedAt > 8) {
         root.status = "stopped"; root.label = "Audio state unknown — use Stop"
       }
     }
@@ -229,7 +268,8 @@ BarWidget {
   TextMetrics {
     id: statusMetric
     font: destinationMetric.font
-    text: root.tooltipLine(!root.configured ? "Instance control is not configured"
+    text: root.tooltipLine(root.updatedAt && root.controlsState.companionVersion !== "0.7.0"
+      ? "Companion version mismatch · update both parts" : !root.configured ? "Instance control is not configured"
       : root.label || "Audio state unknown — use Stop")
     elide: Qt.ElideRight
     elideWidth: 280
@@ -265,7 +305,7 @@ BarWidget {
     anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
     width: Math.min(implicitWidth, root.width)
     bar: root.bar
-    active: root.status === "listening" || root.status === "thinking"
+    active: root.status === "review" || root.status === "listening" || root.status === "thinking"
              || root.status === "acting" || root.status === "confirm"
              || root.status === "input-muted" || root.status === "checking" || root.status === "standby" || root.status === "preparing" || root.status === "connecting" || root.status === "stopping"
     // Omarchy sizes tooltips to unwrapped text. Bound each line using its font
@@ -280,15 +320,27 @@ BarWidget {
 
     iconComponent: Item {
       Image {
+        opacity: root.status === "stopped" || root.status === "unconfigured" ? 0.5 : 1
         anchors.fill: parent
         source: Qt.resolvedUrl("openclaw-voice.svg")
         sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
         sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectFit
         smooth: true
-        opacity: root.status === "stopped" || root.status === "unconfigured" ? 0.5 : 1
       }
 
+      Text {
+        anchors.centerIn: parent
+        visible: text !== ""
+        text: voiceStop.running ? "…" : root.activationState === "Unknown" ? "?"
+          : root.status === "review" ? (root.controlsState.review?.phase === "recording" ? "●" : "D")
+          : root.status === "standby" ? "L" : root.controlsState.callRequested
+          ? (root.controlsState.inputMuted ? "M" : "●") : ""
+        font.bold: true
+        color: button.foreground
+        style: Text.Outline
+        styleColor: "#222222"
+      }
       // Keep the assistant's identity visible; only the small status dot changes.
       Rectangle {
         visible: button.active || root.status === "error" || !root.configured || root.destination.state !== "ready"

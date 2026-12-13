@@ -96,6 +96,19 @@ class InstallerSmokeTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), original)
         self.assertFalse(self.receipt.exists())
 
+    def test_build_fingerprint_detects_a_mixed_ui(self):
+        self.run_installer('--apply')
+        launcher = self.home / '.local/bin/openclaw-voice'
+        check = runpy.run_path(str(launcher))['build_matches']
+        target = self.data / 'openclaw-voice'
+        self.assertTrue(check(target, self.source, launcher))
+        other = self.root / 'other'
+        other.mkdir()
+        for file in [*self.source.glob('*.qml'), *self.source.glob('*.js'), self.source / 'manifest.json']:
+            (other / file.name).write_bytes(file.read_bytes())
+        (other / 'VoiceIndicator.qml').write_text('synthetic change')
+        self.assertFalse(check(target, other, launcher))
+
     def test_shortcut_opt_in_preserves_later_unrelated_config(self):
         self.run_installer('--replace-shortcut', '--apply')
         self.hypr.write_text(self.hypr.read_text() + '-- later unrelated edit\n')

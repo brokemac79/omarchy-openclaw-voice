@@ -1,5 +1,11 @@
 # Security and privacy
 
+0.7 candidate: see the README for the installed logind lock guard, optional
+restricted test profile, and timed Talk (an explicit start independent of
+the normal wake toggle). Setup checks compare installed files to hashes made
+at companion install; these detect drift, not authenticity or active in-memory
+code. They probe the default worker with --check only, not physical devices.
+
 The service accepts launcher commands through a Unix socket with mode `0600`
 in a `0700` user runtime directory. There is no TCP listener, web page, browser
 capability token or HTTP control API. One service owns the socket and one audio
@@ -17,6 +23,26 @@ operator scopes retained for the existing integration. Their necessity has not
 been established as a least-privilege set; see [the source audit](docs/PERMISSIONS.md). Treat access to the local user
 account, paired device store and gateway as trusted administrative access.
 Unix permissions are not a defence against an attacker who controls that user.
+
+Local Voice Assistant speaks the selected session's matching final assistant
+text aloud (up to 600 characters; two-minute reply wait). This can disclose
+sensitive replies to bystanders. No history lookup, tool audio or fallback
+to cloud speech is used. Piper runs with no network in a separate namespace.
+Stop and closing the panel interrupt playback, not submitted work. Text
+submission and normal agent retention are the same as Dictate & Review.
+
+Optional Dictate & Review uses local PCM in process memory and a private
+tmpfs in an isolated Voxtype or Superwhisper Offline Lite decoder, not Talk, focus paste or a clipboard
+bridge. Superwhisper uses a new temporary home and history for each draft,
+read-only model assets, no host network, no desktop bus and no cloud fallback.
+This isolation does not apply to the separately launched desktop app.
+Inline review exchanges drafts over the private control socket, not
+command arguments or the state file. Closing the controls drops the draft
+connection. Neither the inline nor standalone editor is protected from screen
+capture or a compromised desktop. Stop, lock detection, disconnection and
+the five-minute editor deadline invalidate unsent drafts. Only explicit Send
+submits the edited text via chat.send with an expected session ID. Normal
+chat retention applies. Stop cannot undo an already dispatched request.
 
 The app starts audio only on explicit invocation, releases media on Stop and
 disconnect, and does not reconnect a microphone automatically. It requests only

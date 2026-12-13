@@ -90,6 +90,11 @@ def main():
                     plan.put(target / directory / file.name, file.read_bytes())
         for name in ('LICENSE', 'LICENSE-OMA', 'LICENSE-OPENCLAW', 'CREDITS.md', 'package.json'):
             plan.put(target / name, (source / name).read_bytes())
+        # The marketplace UI and companion can be upgraded independently.
+        files = [source / 'manifest.json', source / 'bin/openclaw-voice', source / 'package.json',
+                 *source.glob('*.qml'), *source.glob('*.js'), *source.glob('src/*.mjs'), *source.glob('native/*.py')]
+        hashes = {str(p.relative_to(source)): fingerprint(p.read_bytes()) for p in files}
+        plan.put(target / 'build.json', json.dumps(hashes, sort_keys=True).encode())
         plan.put(home / '.local/bin/openclaw-voice', (source / 'bin/openclaw-voice').read_bytes(), 0o755)
         plan.put(config / 'systemd/user/openclaw-voice.service', f'''[Unit]
 Description=OpenClaw Voice companion
@@ -98,6 +103,7 @@ After=graphical-session.target
 [Service]
 Type=simple
 ExecStart={quote(node)} {quote(target / 'src/server.mjs')}
+Environment=OPENCLAW_VOICE_LOCK_GUARD=1
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20

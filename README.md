@@ -1,5 +1,67 @@
 # Omarchy OpenClaw Voice
 
+### 0.7 candidate (not a published release)
+
+Right-click for Hold, **Start Talk · 2 min** (immediate remote conversation),
+or **Arm local standby** (configured detector only). The two new actions
+require a connected, idle 0.7 companion. The normal launcher still starts on
+demand. End voice has its own control path. L = local standby, M = input
+muted with capture still open, ● = call requested, ? = state unknown.
+A missing mute acknowledgement ends voice. See [wake limits](docs/WAKE-WORD.md).
+
+**Check setup** or `openclaw-voice setup-check` does not start the service
+or reserve a voice session. It checks the default installation and asks a
+running companion to read Gateway configuration and provider readiness.
+The exact model is unverified until a real reservation. **Hide & clear text**
+discards current captions and answers. End voice before showing future text.
+The installer enables a two-second logind LockedHint poll; locked or unreadable
+sessions disarm audio and hide text. Unlock does not restart audio. This is
+not instantaneous and depends on the locker updating logind. Manual units
+must set `OPENCLAW_VOICE_LOCK_GUARD=1` for this protection.
+
+**Local Voice Assistant** (#33) is an optional, one-turn alternative to live Talk.
+Right-click → Local Voice Assistant → Record → Finish → edit → Send.
+Leave the panel open to hear the reply. Stop reply or close the panel to
+silence it; submitted work can still continue. Dictate & Review stays silent.
+Only audio processing is local: the selected OpenClaw agent receives text
+and may use remote services. Unmatched or late replies stay in chat.
+
+Enable with `"localAssistant": true` alongside a working dictation configuration.
+Install Piper separately (tested with piper-tts 1.8.0 in a uv Python 3.12
+virtual environment called `runtime` under the XDG data directory's
+`openclaw-voice-models/piper/`). Place a trusted 22050 Hz single-speaker
+model there as `voice.onnx` with its matching `voice.onnx.json`.
+Use system Python or a standard user uv Python installation. Run
+`python3 native/local_reply.py --check` to synthesize to a fake sink before
+restarting the companion. No speech runtime or voice model is bundled.
+
+**Dictate & Review** (#31) is a separate, opt-in local text draft, not a Talk
+session. Merge `"dictation": {"provider":"voxtype","model":"base.en"}` into
+the companion config.json and restart the companion. Requires a running,
+idle standard companion with lock guard, visible text, a resolved session ID,
+Wayland, PyGObject/GTK4, GStreamer App, bubblewrap and Voxtype with an installed
+Whisper model (tiny.en, base.en or small.en). Alternatively select
+`"dictation":{"provider":"superwhisper","model":"offline_lite"}`. For this
+experimental backend install Superwhisper Linux (tested with 1.4.1) instead
+of Voxtype, prepare Offline Lite models and copy only the model assets
+`parakeet-tdt-0.6b-v3-Q4_K_M.gguf`, `vad-v2.onnx` and the `supervocab` folder
+from its models directory into `$XDG_DATA_HOME/openclaw-voice-models/superwhisper/`
+(default data root: `~/.local/share`). No models or vendor software are bundled.
+A fresh isolated process reads one file per draft, without desktop insertion.
+Missing prerequisites can disable the action; decoder failure never falls back
+to cloud or paste. Right-click the bar icon and choose **Dictate & Review**.
+The same panel shows the destination, recording controls and editable draft.
+Closing it discards unsent text. The standalone `openclaw-voice review`
+command still opens its own editor. Press Record,
+then Finish (30s limit). Correct the draft, check the destination and explicitly
+Send to OpenClaw, or Discard. To change destination discard first. Check replies
+in that chat. Acceptance does not prove completion. Never automatically resend
+an unknown result. D = draft, ● = recording during review.
+
+Streaming Talk cannot guarantee draft review (#31); setting `reviewBeforeSend`
+to true refuses startup rather than transmitting before confirmation. See
+[request limits](docs/ACTION-PROGRESS.md) and [scope testing](docs/PERMISSIONS.md).
+
 **v0.6.1 - voice lifecycle and privacy fixes.** This full release hardens audio
 and test-tone shutdown, preserves continuing hold replies and keeps private
 configuration values out of errors and audio-worker environment inheritance.

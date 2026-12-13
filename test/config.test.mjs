@@ -12,6 +12,17 @@ test('wake inactivity defaults to 30 seconds, accepts 0/custom values and reject
     await mkdir(join(home, '.config/openclaw-voice'), { recursive: true });
     await writeFile(join(home, '.openclaw/openclaw.json'), '{}');
     const path = join(home, '.config/openclaw-voice/config.json');
+    await writeFile(path, JSON.stringify({ dictation: { provider: 'superwhisper' } }));
+    assert.equal((await loadConfig({ home, env: {} })).dictation.model, 'offline_lite');
+    for (const dictation of [{provider:'superwhisper',model:'cloud'}, {provider:'voxtype',model:'offline_lite'}]) {
+      await writeFile(path, JSON.stringify({ dictation }));
+      await assert.rejects(loadConfig({ home, env: {} }), /offline_lite/);
+    }
+    for (const invalid of [{reviewBeforeSend:true}, {reviewBeforeSend:'yes'}, {scopeProfile:'restricted'},
+      {scopeProfile:'invalid'}, {wake:{maximumSeconds:0}}, {wake:{maximumSeconds:3601}}]) {
+      await writeFile(path, JSON.stringify(invalid));
+      await assert.rejects(loadConfig({ home, env: {} }), /Review before|scope|maximumSeconds/);
+    }
     for (const value of [undefined, 0, 1, 60, 3600]) {
       await writeFile(path, JSON.stringify({ wake: { enabled: true, inactivitySeconds: value } }));
       assert.equal((await loadConfig({ home, env: {} })).wake.inactivitySeconds, value ?? 30);

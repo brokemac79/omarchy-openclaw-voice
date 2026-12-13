@@ -1,10 +1,11 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 
-// Deliberately opened from the bar. Closing this panel never changes audio.
+// Closing discards inline drafts; ordinary Talk is controlled independently.
 PanelWindow {
   id: root
   property var voiceState: ({})
@@ -16,7 +17,77 @@ PanelWindow {
   signal showAnswer()
   signal showAudio()
   signal showHold()
+  signal checkSetup()
+  property string report: ""
   visible: false
+  property string reviewPath: ""
+  property bool localMode: false
+  property string draftPhase: ""
+  property string draftTarget: ""
+  property string decoderName: "Local dictation"
+  property string draftNote: ""
+  readonly property bool drafting: draftPhase !== ""
+  function discard() {
+    draftPhase = ""
+    draftTarget = ""
+    draftSocket.connected = false
+  }
+  function transmit(data) {
+    if (!draftSocket.connected) { discard(); return }
+    draftSocket.write(JSON.stringify(data) + "\n")
+    draftSocket.flush()
+  }
+  function advance() {
+    if (draftPhase === "ready") { draftPhase = "starting"; transmit({action:"record"}) }
+    else if (draftPhase === "recording") { draftPhase = "finishing"; transmit({action:"finish"}) }
+    else if (draftPhase === "editing" && validText) {
+      const message = editor.item.text.trim()
+      draftPhase = "sending"
+      transmit({action:"send", text:message})
+    }
+  }
+  readonly property bool validText: !!editor.item && editor.item.text.trim().length > 0 && editor.item.text.length <= 4000
+  onVisibleChanged: { if (visible) viewport.contentY = 0; else discard() }
+  onCurrentChanged: if (!current) discard()
+  onVoiceStateChanged: if (voiceState.presentation) discard()
+  Timer {
+    interval: 8000; running: root.draftPhase === "connecting"
+    onTriggered: { root.draftNote = "Draft unavailable"; root.discard() }
+  }
+  Socket {
+    id: draftSocket
+    path: root.reviewPath
+    onConnectionStateChanged: {
+      if (connected && root.draftPhase === "connecting") root.transmit({command:root.localMode ? "local-assistant" : "review-inline"})
+      else if (!connected && root.drafting) {
+        root.draftNote = root.draftPhase === "sending" ? "Check chat before retrying" : "Draft closed"
+        root.discard()
+      }
+    }
+    parser: SplitParser {
+      onRead: line => {
+        if (!root.drafting) return
+        try {
+          const msg = JSON.parse(line)
+          if (msg.phase === "ready") {
+            root.draftTarget = msg.destination
+            root.decoderName = msg.model === "offline_lite" ? "Superwhisper Offline Lite" : "Voxtype Whisper"
+          }
+          if (["ready","recording","processing","editing","waiting","speaking"].includes(msg.phase)) {
+            root.draftPhase = msg.phase
+            if (msg.phase === "editing") {
+              editor.item.text = msg.text
+              editor.item.cursorPosition = 0
+              editor.item.forceActiveFocus()
+            }
+          } else {
+            root.draftNote = msg.ok ? "" : "Draft unavailable"
+            root.discard()
+          }
+        } catch (_) { root.discard() }
+      }
+    }
+  }
   anchors { top: true; right: true }
   margins { top: 52; right: 18 }
   implicitWidth: 360
@@ -24,17 +95,34 @@ PanelWindow {
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
   WlrLayershell.layer: WlrLayer.Overlay
-  WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+  WlrLayershell.keyboardFocus: draftPhase === "editing" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
   WlrLayershell.namespace: "openclaw-voice-controls"
 
   readonly property bool inCall: current && voiceState.callRequested === true
+  readonly property bool canActivate: current && voiceState.status === "idle" && !voiceState.reviewRequired && voiceState.companionVersion === "0.7.0"
   readonly property bool inputPending: voiceState.inputMuteRequested !== voiceState.inputMuted
   readonly property bool outputPending: voiceState.speechQuietRequested !== voiceState.speechQuiet
   function invoke(command) {
-    if (!configured || busy) return false
+    if (!configured || (busy && command !== "stop")) return false
+    if (command === "setup-check") { checkSetup(); return true }
     if (command === "mute" && (!inCall || inputPending)) return false
     if (["quiet", "resume-speech"].includes(command) && (!inCall || outputPending)) return false
-    if (!["mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations"].includes(command)) return false
+    if (command === "review" || command === "local-assistant") {
+      if (command === "local-assistant" && !voiceState.review?.local) return false
+      if (!canActivate || !voiceState.review?.available) return false
+      if (drafting || !reviewPath) return false
+      localMode = command === "local-assistant"
+      draftNote = ""
+      viewport.contentY = 0
+      draftPhase = "connecting"
+      draftSocket.connected = true
+      return true
+    }
+    if (["talk-timed", "standby-conversation"].includes(command)) {
+      if (!canActivate || (command === "standby-conversation" && !voiceState.wakeAvailable)) return false
+      execute(command); return true
+    }
+    if (!["hide-text", "show-text", "mute", "quiet", "resume-speech", "stop", "dismiss-result", "destinations"].includes(command)) return false
     execute(command)
     return true
   }
@@ -64,7 +152,111 @@ PanelWindow {
         id: content
         width: viewport.width
         spacing: 10
+        Column {
+          visible: root.drafting
+          width: parent.width; spacing: 10
+          Text { text: root.localMode ? "Local Voice Assistant" : "Dictate & Review"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
+          Text {
+            width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
+            text: "To: " + root.draftTarget
+            color: Commons.Color.notifications.text; font.pixelSize: 13
+          }
+          Text {
+            width: parent.width; wrapMode: Text.Wrap
+            text: ({connecting:"Preparing…",ready:root.decoderName + " · Microphone off",starting:"Starting…",
+              recording:"Recording locally · 30 seconds max", finishing:"Finishing…", processing:"Microphone off · Transcribing…",
+              editing:root.validText ? "Edit before sending" : "Enter 1–4000 characters",sending:"Checking destination…",waiting:"Sent · Waiting for reply…",speaking:"Reading reply aloud…"})[root.draftPhase] || ""
+            color: Commons.Color.notifications.text; font.pixelSize: 13
+          }
+          Text {
+            visible: root.localMode
+            width: parent.width; wrapMode: Text.Wrap
+            text: "Only text goes to OpenClaw. The reply plays aloud on this device."
+            color: Commons.Color.notifications.text; font.pixelSize: 12
+          }
+          Flickable {
+            id: textViewport
+            width: parent.width; height: visible ? 155 : 0; clip: true
+            visible: editor.active
+            contentHeight: editor.item ? editor.item.height : 0
+            Loader {
+              id: editor
+              width: parent.width
+              active: root.draftPhase === "editing"
+              sourceComponent: TextEdit {
+                objectName: "inlineText"
+                textFormat: TextEdit.PlainText
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                wrapMode: TextEdit.Wrap; selectByMouse: true
+                color: Commons.Color.notifications.text; font.pixelSize: 15
+                onCursorRectangleChanged: {
+                  const view = textViewport
+                  if (cursorRectangle.y < view.contentY) view.contentY = cursorRectangle.y
+                  else if ((cursorRectangle.y + cursorRectangle.height) > view.contentY + view.height) view.contentY = (cursorRectangle.y + cursorRectangle.height) - view.height
+                }
+              }
+            }
+          }
+          Row {
+            spacing: 10
+            Repeater {
+              model: ["primary", "discard"]
+              delegate: Rectangle {
+                required property string modelData
+                readonly property bool primary: modelData === "primary"
+                width: 154; height: 44; radius: 7
+                enabled: primary ? (["ready","recording"].includes(root.draftPhase) || (root.draftPhase === "editing" && root.validText)) : (root.localMode || root.draftPhase !== "sending")
+                opacity: enabled ? 1 : 0.5
+                color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.text
+                Text {
+                  id: actionText; anchors.centerIn: parent
+                  text: parent.primary ? ({ready:"Record",recording:"Finish",editing:"Send"})[root.draftPhase] || "…" : (["waiting","speaking","sending"].includes(root.draftPhase) ? "Stop reply" : "Discard")
+                  color: Commons.Color.notifications.text; font.pixelSize: 14
+                }
+                Accessible.role: Accessible.Button; Accessible.name: actionText.text
+                Accessible.onPressAction: if (enabled) { if (primary) root.advance(); else root.discard() }
+                MouseArea {
+                  objectName: parent.modelData
+                  anchors.fill: parent
+                  onClicked: { if (parent.primary) root.advance(); else root.discard() }
+                }
+              }
+            }
+          }
+        }
+        Column {
+          visible: !root.drafting
+          width: parent.width; spacing: 10
+          Text { visible: text !== ""; text: root.draftNote; color: Commons.Color.notifications.text }
         Text { text: "Voice controls"; color: Commons.Color.notifications.text; font.pixelSize: 15; font.bold: true }
+        Rectangle {
+          id: reviewButton
+          objectName: "reviewButton"
+          width: parent.width; height: 44; radius: 7
+          enabled: root.configured && !root.busy && root.canActivate && !!root.voiceState.review?.available
+          opacity: enabled ? 1 : 0.55
+          color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.text
+          Text {
+            anchors.centerIn: parent
+            text: "Dictate & Review"
+            textFormat: Text.PlainText
+            color: Commons.Color.notifications.text; font.pixelSize: 14; font.bold: true
+          }
+          Accessible.role: Accessible.Button; Accessible.name: "Dictate & Review"
+          Accessible.onPressAction: root.invoke("review")
+          MouseArea { objectName: "reviewHit"; anchors.fill: parent; onClicked: root.invoke("review") }
+        }
+        Rectangle {
+          visible: root.voiceState.review?.local === true
+          width: parent.width; height: 44; radius: 7
+          enabled: root.configured && !root.busy && root.canActivate && !!root.voiceState.review?.available
+          opacity: enabled ? 1 : 0.55
+          color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.border
+          Text { anchors.centerIn: parent; text: "Local Voice Assistant"; color: Commons.Color.notifications.text; font.pixelSize: 14 }
+          Accessible.role: Accessible.Button; Accessible.name: "Local Voice Assistant"
+          Accessible.onPressAction: root.invoke("local-assistant")
+          MouseArea { anchors.fill: parent; onClicked: root.invoke("local-assistant") }
+        }
         Rectangle {
           width: 154; height: 44; radius: 7
           color: Commons.Color.notifications.background; border.color: Commons.Color.notifications.border
@@ -110,14 +302,20 @@ PanelWindow {
             model: [
               {label: root.inputPending ? "Updating input…" : root.voiceState.inputMuted ? "Unmute input" : "Mute input", command: "mute", available: root.inCall && !root.inputPending && !(root.voiceState.hold && root.voiceState.hold.mode)},
               {label: root.outputPending ? "Updating speech…" : root.voiceState.speechQuiet ? "Resume speech" : "Quiet", command: root.voiceState.speechQuiet ? "resume-speech" : "quiet", available: root.inCall && !root.outputPending},
+              {label: root.voiceState.presentation ? "Show future text" : "Hide & clear text",
+               command: root.voiceState.presentation ? "show-text" : "hide-text",
+               available: root.current && (!root.voiceState.presentation || root.voiceState.status === "idle")},
+              {label: "Check setup", command: "setup-check", available: true},
               {label: "Cancel request", command: "cancel-request", available: false},
-              {label: "End voice", command: "stop", available: true}
+              {label: "End voice", command: "stop", available: true},
+              {label: "Start Talk · 2 min", command: "talk-timed", available: root.canActivate},
+              {label: "Arm local standby", command: "standby-conversation", available: root.canActivate && !!root.voiceState.wakeAvailable}
             ]
             delegate: Rectangle {
               required property var modelData
               width: 154; height: 36; radius: 7
               opacity: enabled ? 1 : 0.45
-              enabled: root.configured && !root.busy && modelData.available
+              enabled: root.configured && (!root.busy || modelData.command === "stop") && modelData.available
               color: Commons.Color.notifications.background
               border.color: Commons.Color.notifications.border
               Text { anchors.centerIn: parent; text: parent.modelData.label; color: Commons.Color.notifications.text; font.pixelSize: 13 }
@@ -130,13 +328,29 @@ PanelWindow {
         }
         Text {
           width: parent.width
-          text: "Quiet silences speech until you resume it. Input mute is separate. Neither Quiet nor End voice cancels submitted work."
+          visible: root.current && text !== ""
+          text: ({spoken:"Reply played · full answer in chat", quiet:"Reply stopped · check chat for work status",
+            noReply:"No spoken reply · check chat before retrying", accepted:"Gateway accepted draft · completion unknown", unknown:"Delivery unknown · check before retrying",
+            discarded:"Draft discarded", failed:"Draft unavailable · nothing sent"})[root.voiceState.review?.phase] || ""
           textFormat: Text.PlainText; wrapMode: Text.WordWrap
           color: Commons.Color.notifications.text; font.pixelSize: 12
         }
         Text {
           width: parent.width
-          text: "Work status unknown. Cancel request is unavailable for this connection. During Talk, say ‘cancel’ and check OpenClaw’s response. Cancellation cannot undo completed actions."
+          visible: root.report !== ""
+          text: root.report
+          textFormat: Text.PlainText; wrapMode: Text.WordWrap
+          color: Commons.Color.notifications.text; font.pixelSize: 12
+        }
+        Text {
+          width: parent.width
+          text: "Timed Talk opens audio now and ends after two minutes. Standby listens locally. Hold release " + (root.voiceState.hold?.releaseBehavior === "end" ? "ends voice." : "mutes input but keeps capture open.") + " Quiet silences speech. Input mute is separate. Neither Quiet nor End voice cancels submitted work."
+          textFormat: Text.PlainText; wrapMode: Text.WordWrap
+          color: Commons.Color.notifications.text; font.pixelSize: 12
+        }
+        Text {
+          width: parent.width
+          text: "Work status unknown. Cancel request is unavailable for this connection. A transcript is not a delivery receipt. Check the destination before repeating a request."
           textFormat: Text.PlainText; wrapMode: Text.WordWrap
           color: Commons.Color.notifications.text; font.pixelSize: 12
         }
@@ -178,6 +392,7 @@ PanelWindow {
             Accessible.onPressAction: root.visible = false
             MouseArea { anchors.fill: parent; onClicked: root.visible = false }
           }
+        }
         }
       }
     }

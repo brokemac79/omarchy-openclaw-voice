@@ -1,6 +1,12 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { speak } from './local-reply.mjs';
+import { Review, canReview } from './review.mjs';
+import { lockGuard } from './lock-guard.mjs';
+import { setupReport } from './setup-report.mjs';
 import { join } from 'node:path';
 import { loadGatewaySdk } from './gateway-sdk.mjs';
-import { createConnectionStatus } from './gateway-connection.mjs';
+import { createConnectionStatus, voiceScopes, restrictedGrant } from './gateway-connection.mjs';
 import { loadConfig } from './config.mjs';
 import { createState } from './state.mjs';
 import { launchEngine } from './native-engine.mjs';
@@ -32,9 +38,27 @@ const status = () => ({ connected, requested: owner.requested, active: owner.act
   syntheticSilence, engine: 'gstreamer', model: MODEL, instance: config.instance.name,
   gatewayConnection: connection.get(), gatewaySdk, diagnostics: owner.readiness.snapshot(), ...native.get() });
 // Acquire control before updating the orb, so a second daemon cannot reset it.
+let stoppedAt = -Infinity, guard, lockTimer, review;
 const control = await listenControl(runtime, async (command, invocation = {}) => {
   if (!owner || shuttingDown) throw new Error('Voice is not ready.');
+  if (review?.busy && ['toggle','stop','hide-text'].includes(command)) {
+    stoppedAt = Number(process.hrtime.bigint()) / 1e6;
+    await review.cancel();
+    if (command !== 'hide-text') return status();
+  }
+  const activation = ['local-assistant', 'review-inline', 'review', 'talk-timed', 'toggle', 'standby-conversation', 'standby-once', 'hold-start'].includes(command);
+  if (activation && (review?.busy || guard?.blocked || owner.phase === 'stopping' || invocation.invokedAtMs <= stoppedAt)) {
+    return { ...status(), startFailure: failureDetails(new VoiceError('activation_blocked')) };
+  }
   switch (command) {
+    case 'local-assistant':
+    case 'review-inline':
+      if (!invocation.channel || !destinations.selected()?.sessionId || !review?.start(invocation.channel, command === 'local-assistant')) throw Error('Review unavailable');
+      await review.pending;
+      return { outcome: review.phase };
+    case 'review':
+      if (!destinations.selected()?.sessionId || !review?.start()) throw Error('Review unavailable');
+      return { reviewStarted: true };
     case 'status': return status();
     case 'destinations': await destinations.refresh(); return destinations.snapshot();
     case 'hold-start': {
@@ -64,6 +88,12 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
     case 'select-destination':
       try { await destinations.select(invocation.destinationId); return { ...status(), selectionChanged: true }; }
       catch (error) { return { ...status(), selectionChanged: false, selectionFailure: failureDetails(error) }; }
+    case 'hide-text': owner.setPresentation(true); return status();
+    case 'show-text':
+      if (guard?.blocked || owner.requested || owner.standby || owner.standbyStarting) throw new Error('End voice first.');
+      owner.setPresentation(false); return status();
+    case 'setup-check': return setupReport({ connected, session, audio: audio.snapshot(),
+      destination: destinations.snapshot().destination.state });
     case 'diagnostics': return { ...owner.readiness.snapshot(), ready: owner.active,
       gatewayConnected: connected, errorCode: owner.failure?.code ?? null, startupStage: owner.startupStage };
     case 'preflight':
@@ -73,6 +103,14 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
         return { ready: true, ...await session.preflight() };
       }
       catch (error) { return { ready: false, failure: failureDetails(error) }; }
+    case 'talk-timed':
+      if (!connected || owner.requested || owner.standby || owner.standbyStarting || owner.mediaFault
+          || owner.reviewRequired || audio.occupied || destinations.switching
+          || destinations.snapshot().destination.state !== 'ready') {
+        return { ...status(), startFailure: failureDetails(new VoiceError('mode_switch_blocked')) };
+      }
+      void owner.start({ timed: true, invokedAtMs: invocation.invokedAtMs });
+      return status();
     case 'toggle':
       if (owner.requested || owner.standby || owner.standbyStarting) await owner.stop();
       else if (owner.reviewRequired && owner.lastInputMode === 'hold') return { ...status(), startFailure: failureDetails(new VoiceError('mode_switch_blocked')) };
@@ -86,7 +124,15 @@ const control = await listenControl(runtime, async (command, invocation = {}) =>
         void owner.arm('conversation');
       } else void owner.start(invocation);
       return status();
-    case 'stop': hold.cancel(); await audio.stopCheck(); await owner.stop(); return status();
+    case 'stop': {
+      stoppedAt = Number(process.hrtime.bigint()) / 1e6;
+      hold.cancel();
+      // Local release, not a remote RPC, is the Stop acknowledgement.
+      const check = audio.stopCheck();
+      void owner.stop();
+      await Promise.all([check, owner.mediaCleanup]);
+      return status();
+    }
     case 'quiet': owner.quiet(true); return status();
     case 'resume-speech': owner.quiet(false); return status();
     case 'cancel-request': return { ...status(), cancellation: owner.cancelRequest() };
@@ -107,21 +153,29 @@ native = await createState(runtime);
 const client = new GatewayClient({
   url: config.gatewayUrl, deviceAuthScope: config.gatewayUrl,
   ...config.gatewayAuth,
-  clientName: 'gateway-client', clientDisplayName: 'OpenClaw Voice', clientVersion: '0.6.1', mode: 'ui',
-  scopes: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals'],
+  clientName: 'gateway-client', clientDisplayName: 'OpenClaw Voice', clientVersion: '0.7.0', mode: 'ui',
+  scopes: voiceScopes(config.restricted),
   minProtocol: 4, maxProtocol: 4,
-  onHelloOk: hello => { connection.accept(hello); connected = true; destinations.setConnected(true); owner.setGatewayConnected(true); },
+  onHelloOk: hello => {
+    if (config.restricted && !restrictedGrant(hello?.auth)) {
+      void review?.cancel(); connection.clear(); connected = false;
+      destinations.setConnected(false); owner.setGatewayConnected(false);
+      void owner.fail(new VoiceError('scope_mismatch'));
+      return;
+    }
+    connection.accept(hello); connected = true; destinations.setConnected(true); owner.setGatewayConnected(true); },
   onConnectError: error => {
-    connection.clear(); connected = false; destinations.setConnected(false); owner.setGatewayConnected(false);
+    void review?.cancel(); connection.clear(); connected = false; destinations.setConnected(false); owner.setGatewayConnected(false);
     if (!shuttingDown) void owner.fail(gatewayFailure(error));
   },
   onClose: () => {
-    connection.clear(); connected = false;
+    void review?.cancel(); connection.clear(); connected = false;
     destinations.setConnected(false);
     owner.setGatewayConnected(false);
     if (!shuttingDown && (owner.requested || owner.standby || !owner.failure)) void owner.fail(new VoiceError('gateway_disconnected'));
   },
   onEvent: event => {
+    review?.reply?.accept(event);
     if (event.event !== 'talk.event' || !session.grant || event.payload?.voiceSessionId !== session.grant.voiceSessionId) return;
     const talk = event.payload.talkEvent;
     if (!talk) return;
@@ -135,13 +189,13 @@ const rpc = (method, params = {}) => {
   return client.request(method, params, { timeoutMs: 15000 });
 };
 destinations = new Destinations({ presets: config.destinations, path: config.selectionPath, rpc,
-  canSwitch: () => !!owner && !shuttingDown && !owner.requested && !owner.standby && !owner.standbyStarting
+  canSwitch: () => !!owner && !review?.busy && !shuttingDown && !owner.requested && !owner.standby && !owner.standbyStarting
     && !owner.engineStarting && owner.phase !== 'stopping' && !owner.mediaFault && !owner.reviewRequired
     && !audio?.occupied
     && !session.creating && !session.grant,
   settle: async () => { await owner.cleanup; await session.close(); },
   onChange: () => { void owner?.destinationRecovered(); owner?.render(); },
-  onInvalidated: () => {
+  onInvalidated: () => { void review?.cancel();
     if (owner?.requested || owner?.standby || owner?.standbyStarting) void owner.fail(new VoiceError('destination_unavailable'));
   },
 });
@@ -151,17 +205,20 @@ audio = new AudioDevices({ path: config.audioSelectionPath, inputDevice: config.
   ...(syntheticSilence ? { discover: async () => ({ input: [{ name: config.inputDevice || 'synthetic-input', label: 'Synthetic microphone' }],
     output: [{ name: config.outputDevice || 'synthetic-output', label: 'Synthetic speaker' }],
     defaults: { input: config.inputDevice || 'synthetic-input', output: config.outputDevice || 'synthetic-output' } }) } : {}),
-  canUse: () => !!owner && !shuttingDown && !owner.requested && !owner.standby && !owner.standbyStarting
+  canUse: () => !!owner && !review?.busy && !shuttingDown && !owner.requested && !owner.standby && !owner.standbyStarting
     && !owner.engineStarting && owner.phase !== 'stopping' && !owner.mediaFault,
   settle: async () => { await owner.cleanup; await owner.mediaCleanup; },
   launch: options => launchAudioCheck(config, { ...options, synthetic: syntheticSilence }),
   onChange: () => owner?.render(),
-  onInvalidated: () => { if (owner?.requested || owner?.standby || owner?.standbyStarting) void owner.fail(new VoiceError('audio_device_unavailable')); },
+  onInvalidated: () => { void review?.cancel(); if (owner?.requested || owner?.standby || owner?.standbyStarting) void owner.fail(new VoiceError('audio_device_unavailable')); },
 });
 await audio.load();
 owner = new EngineOwner({ session, native,
+  getReview: () => ({ available: !!review && !!destinations.selected()?.sessionId && !guard?.blocked && !owner?.presentation,
+    local: !!review?.playback, busy: review?.busy, phase: review?.phase }),
   wakeInactivitySeconds: config.wake?.inactivitySeconds ?? 30,
-  canReturnToWake: () => connected && !shuttingDown && !audio.occupied && !destinations.switching
+  wakeMaximumSeconds: config.wake?.maximumSeconds,
+  canReturnToWake: () => !guard?.blocked && connected && !shuttingDown && !audio.occupied && !destinations.switching
     && destinations.snapshot().destination.state === 'ready',
   getDestination: () => destinations.snapshot(), getAudio: () => audio.snapshot(), getHold: () => hold?.snapshot(),
   onStopped: () => { destinations.endCall(); if (!audio.occupied) audio.binding = null; },
@@ -174,14 +231,39 @@ owner = new EngineOwner({ session, native,
     } : undefined,
 });
 hold = new HoldInput({ owner, releaseBehavior: config.holdRelease,
-  canStart: () => connected && !shuttingDown && !audio.occupied && !destinations.switching
+  canStart: () => !review?.busy && connected && !shuttingDown && !audio.occupied && !destinations.switching
     && destinations.snapshot().destination.state === 'ready' && !owner.mediaFault && owner.phase !== 'stopping',
 });
 owner.setGatewayConnected(false);
+if (process.env.OPENCLAW_VOICE_LOCK_GUARD === '1') {
+  guard = lockGuard(async () => {
+    stoppedAt = Number(process.hrtime.bigint()) / 1e6;
+    void review?.cancel();
+    hold.cancel();
+    owner.setPresentation(true);
+    await Promise.all([owner.stop(), audio.stopCheck()]);
+  });
+  await guard.refresh();
+  lockTimer = setInterval(() => { void guard.refresh(); }, 2000);
+  lockTimer.unref();
+}
+if (config.dictation && guard && !config.restricted && !syntheticSilence
+    && await canReview(config.dictation.model ?? 'base.en')) {
+  const voiceRoot = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'openclaw-voice-models/piper');
+  const installed = config.localAssistant && ['runtime/bin/python', 'voice.onnx', 'voice.onnx.json']
+    .every(name => existsSync(join(voiceRoot, name)));
+  review = new Review({ destinations, audio, rpc, playback: installed ? speak : undefined, model: config.dictation.model ?? 'base.en',
+    allowed: () => connected && !guard.blocked && !shuttingDown && !audio.occupied && !destinations.switching
+      && !owner.requested && !owner.standby && !owner.standbyStarting && !owner.presentation
+      && !owner.reviewRequired && !owner.mediaFault && owner.phase === 'idle'
+      && destinations.snapshot().destination.state === 'ready',
+    render: () => owner.render() });
+}
 const holdTimer = setInterval(() => hold.tick(), 100);
 holdTimer.unref();
 const healthTimer = setInterval(() => {
   audio.tick();
+  if (review?.busy && !review.allowed()) void review.cancel();
   // Initial discovery is validated by forCall before either native input starts.
   // Keep startup cancellable while it is waiting, rather than treating pending
   // discovery as a destination loss. Once bound, retain the usual stale checks.
@@ -201,9 +283,9 @@ audioTimer.unref();
 void audio.refresh();
 async function shutdown(code = 0) {
   if (shuttingDown) return;
-  shuttingDown = true; clearInterval(healthTimer); clearInterval(destinationTimer); clearInterval(audioTimer); clearInterval(holdTimer);
+  shuttingDown = true; clearInterval(lockTimer); clearInterval(healthTimer); clearInterval(destinationTimer); clearInterval(audioTimer); clearInterval(holdTimer);
   // systemd also kills the whole control group if a provider cleanup stalls.
-  await audio.stopCheck(); await owner.stop();
+  await review?.cancel(); await audio.stopCheck(); await owner.stop();
   // A cancelled launch can still be waiting for the worker's ready event.
   // Let that acquisition close its late candidate before exiting the parent.
   await owner.startup; await owner.mediaCleanup;

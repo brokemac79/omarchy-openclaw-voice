@@ -82,9 +82,33 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   if (options.holdRelease !== undefined && !['mute', 'end'].includes(options.holdRelease)) {
     throw new Error('holdRelease must be mute or end.');
   }
+  if (options.reviewBeforeSend !== undefined && options.reviewBeforeSend !== false) {
+    throw new Error('Review before sending is unavailable on streaming Talk. Voice was not started.');
+  }
+  if (options.scopeProfile !== undefined && !['standard', 'restricted'].includes(options.scopeProfile)) {
+    throw new Error('Unknown voice scope profile.');
+  }
+  if (options.scopeProfile === 'restricted' && instance.name === 'default') {
+    throw new Error('Use a separately paired test instance for restricted voice scopes.');
+  }
+  if (options.dictation !== undefined) {
+    const d = options.dictation;
+    if (d?.provider === 'superwhisper' && (d.model ?? 'offline_lite') === 'offline_lite') {
+      d.model = 'offline_lite';
+    } else if (d?.provider !== 'voxtype' || !['tiny.en', 'base.en', 'small.en'].includes(d.model ?? 'base.en')) {
+      throw new Error('Choose local Voxtype Whisper or Superwhisper offline_lite.');
+    }
+  }
+  const wakeMaximumSeconds = options.wake?.maximumSeconds ?? 600;
+  if (!Number.isSafeInteger(wakeMaximumSeconds) || wakeMaximumSeconds < 30 || wakeMaximumSeconds > 3600) {
+    throw new Error('wake.maximumSeconds must be 30–3600 whole seconds.');
+  }
   const wakeInactivitySeconds = inactivitySeconds(options.wake?.inactivitySeconds);
   return {
     instance,
+    dictation: options.dictation,
+    localAssistant: options.localAssistant === true,
+    restricted: options.scopeProfile === 'restricted',
     ...resolveGateway(openclaw, env),
     sdk: options.gatewaySdk || join(home, '.local/share/openclaw-node/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js'),
     python: options.python || '/usr/bin/python3',
@@ -97,7 +121,7 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
     inputDevice: options.inputDevice,
     outputDevice: options.outputDevice,
     // Configuring models never arms input; only an explicit control command can.
-    wake: options.wake ? { ...options.wake, inactivitySeconds: wakeInactivitySeconds } : undefined,
+    wake: options.wake ? { ...options.wake, maximumSeconds: wakeMaximumSeconds, inactivitySeconds: wakeInactivitySeconds } : undefined,
     holdRelease: options.holdRelease || 'mute',
   };
 }
