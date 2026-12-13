@@ -28,7 +28,8 @@ class Review:
             getattr(column, 'set_margin_' + side)(16)
         self.window.set_child(column)
         column.append(Gtk.Label(label='To: ' + settings['destination'], wrap=True))
-        self.status = Gtk.Label(label='Local Whisper · Microphone off · 30 seconds maximum', wrap=True)
+        name = 'Superwhisper Offline Lite' if settings.get('model') == 'offline_lite' else 'Voxtype Whisper'
+        self.status = Gtk.Label(label=name + ' · Microphone off · 30 seconds maximum', wrap=True)
         column.append(self.status)
         self.editor = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, editable=False)
         self.editor.set_input_hints(Gtk.InputHints.PRIVATE | Gtk.InputHints.NO_SPELLCHECK)
@@ -181,7 +182,7 @@ if __name__ == '__main__':
     Gtk.init()
     if len(sys.argv) == 3 and sys.argv[1] == '--check':
         model_path(sys.argv[2])
-        if not Gtk.init_check() or not all(os.access(p, os.X_OK) for p in ('/usr/bin/voxtype', '/usr/bin/bwrap')):
+        if not Gtk.init_check() or not all(os.access(p, os.X_OK) for p in ('/usr/bin/superwhisper' if sys.argv[2] == 'offline_lite' else '/usr/bin/voxtype', '/usr/bin/bwrap')):
             sys.exit(1)
         sys.exit(0)
     settings = json.loads(sys.stdin.readline(8192))

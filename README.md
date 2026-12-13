@@ -24,7 +24,14 @@ session. Merge `"dictation": {"provider":"voxtype","model":"base.en"}` into
 the companion config.json and restart the companion. Requires a running,
 idle standard companion with lock guard, visible text, a resolved session ID,
 Wayland, PyGObject/GTK4, GStreamer App, bubblewrap and Voxtype with an installed
-Whisper model (tiny.en, base.en or small.en). Only Voxtype is qualified so far.
+Whisper model (tiny.en, base.en or small.en). Alternatively select
+`"dictation":{"provider":"superwhisper","model":"offline_lite"}`. For this
+experimental backend install Superwhisper Linux (tested with 1.4.1) instead
+of Voxtype, prepare Offline Lite models and copy only the model assets
+`parakeet-tdt-0.6b-v3-Q4_K_M.gguf`, `vad-v2.onnx` and the `supervocab` folder
+from its models directory into `$XDG_DATA_HOME/openclaw-voice-models/superwhisper/`
+(default data root: `~/.local/share`). No models or vendor software are bundled.
+A fresh isolated process reads one file per draft, without desktop insertion.
 Missing prerequisites can disable the action; decoder failure never falls back
 to cloud or paste. Right-click the bar icon and choose **Dictate & Review**.
 The same panel shows the destination, recording controls and editable draft.

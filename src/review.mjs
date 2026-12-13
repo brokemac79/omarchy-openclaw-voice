@@ -54,7 +54,7 @@ export function editor(settings, signal, progress, channel) {
         const pos = buffer.indexOf('\n'), line = buffer.slice(0, pos);
         buffer = buffer.slice(pos + 1);
         if (channel && phase === 'ready' && line === 'ready') {
-          notify({ phase, destination: settings.destination }); continue;
+          notify({ phase, destination: settings.destination, model: settings.model }); continue;
         }
         if (channel && phase === 'processing' && line.startsWith('{')) {
           try {

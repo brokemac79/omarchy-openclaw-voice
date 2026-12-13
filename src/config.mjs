@@ -91,9 +91,13 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   if (options.scopeProfile === 'restricted' && instance.name === 'default') {
     throw new Error('Use a separately paired test instance for restricted voice scopes.');
   }
-  if (options.dictation !== undefined && (options.dictation?.provider !== 'voxtype'
-      || !['tiny.en', 'base.en', 'small.en'].includes(options.dictation.model ?? 'base.en'))) {
-    throw new Error('Choose voxtype and an installed local English model for dictation.');
+  if (options.dictation !== undefined) {
+    const d = options.dictation;
+    if (d?.provider === 'superwhisper' && (d.model ?? 'offline_lite') === 'offline_lite') {
+      d.model = 'offline_lite';
+    } else if (d?.provider !== 'voxtype' || !['tiny.en', 'base.en', 'small.en'].includes(d.model ?? 'base.en')) {
+      throw new Error('Choose local Voxtype Whisper or Superwhisper offline_lite.');
+    }
   }
   const wakeMaximumSeconds = options.wake?.maximumSeconds ?? 600;
   if (!Number.isSafeInteger(wakeMaximumSeconds) || wakeMaximumSeconds < 30 || wakeMaximumSeconds > 3600) {

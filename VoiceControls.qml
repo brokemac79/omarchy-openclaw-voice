@@ -23,6 +23,7 @@ PanelWindow {
   property string reviewPath: ""
   property string draftPhase: ""
   property string draftTarget: ""
+  property string decoderName: "Local dictation"
   property string draftNote: ""
   readonly property bool drafting: draftPhase !== ""
   function discard() {
@@ -67,7 +68,10 @@ PanelWindow {
         if (!root.drafting) return
         try {
           const msg = JSON.parse(line)
-          if (msg.phase === "ready") root.draftTarget = msg.destination
+          if (msg.phase === "ready") {
+            root.draftTarget = msg.destination
+            root.decoderName = msg.model === "offline_lite" ? "Superwhisper Offline Lite" : "Voxtype Whisper"
+          }
           if (["ready","recording","processing","editing"].includes(msg.phase)) {
             root.draftPhase = msg.phase
             if (msg.phase === "editing") {
@@ -156,7 +160,7 @@ PanelWindow {
           }
           Text {
             width: parent.width; wrapMode: Text.Wrap
-            text: ({connecting:"Preparing…",ready:"Local Whisper · Microphone off",starting:"Starting…",
+            text: ({connecting:"Preparing…",ready:root.decoderName + " · Microphone off",starting:"Starting…",
               recording:"Recording locally · 30 seconds max", finishing:"Finishing…", processing:"Microphone off · Transcribing…",
               editing:root.validText ? "Edit before sending" : "Enter 1–4000 characters",sending:"Checking destination…"})[root.draftPhase] || ""
             color: Commons.Color.notifications.text; font.pixelSize: 13

@@ -25,8 +25,11 @@ account, paired device store and gateway as trusted administrative access.
 Unix permissions are not a defence against an attacker who controls that user.
 
 Optional Dictate & Review uses local PCM in process memory and a private
-tmpfs in an isolated Voxtype decoder, not Talk, focus paste or a clipboard
-bridge. Inline review exchanges drafts over the private control socket, not
+tmpfs in an isolated Voxtype or Superwhisper Offline Lite decoder, not Talk, focus paste or a clipboard
+bridge. Superwhisper uses a new temporary home and history for each draft,
+read-only model assets, no host network, no desktop bus and no cloud fallback.
+This isolation does not apply to the separately launched desktop app.
+Inline review exchanges drafts over the private control socket, not
 command arguments or the state file. Closing the controls drops the draft
 connection. Neither the inline nor standalone editor is protected from screen
 capture or a compromised desktop. Stop, lock detection, disconnection and
