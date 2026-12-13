@@ -107,6 +107,9 @@ export async function loadConfig({ home = homedir(), env = process.env } = {}) {
   return {
     instance,
     dictation: options.dictation,
+    offlineModel: options.offlineModel,
+    briefingTime: options.briefingTime,
+    missionNotifications: options.missionNotifications === true,
     localAssistant: options.localAssistant === true,
     restricted: options.scopeProfile === 'restricted',
     ...resolveGateway(openclaw, env),

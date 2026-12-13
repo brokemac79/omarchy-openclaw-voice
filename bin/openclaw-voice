@@ -53,7 +53,7 @@ def main():
         mode = 'stop'
     audio_modes = {'audio-devices', 'select-audio-device', 'audio-speaker-check', 'audio-stop-check'}
     hold_modes = {'hold-start', 'hold-renew', 'hold-release'}
-    if mode not in {'review', 'hide-text', 'show-text', 'setup-check', 'talk-timed', 'toggle', 'stop', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination', 'status', 'preflight', 'standby-once', 'standby-conversation'} | audio_modes | hold_modes:
+    if mode not in {'clear-missions', 'review', 'hide-text', 'show-text', 'setup-check', 'talk-timed', 'toggle', 'stop', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination', 'status', 'preflight', 'standby-once', 'standby-conversation'} | audio_modes | hold_modes:
         raise SystemExit('Usage: openclaw-voice [review|hide-text|show-text|setup-check|talk-timed|toggle|stop|end-voice|mute|quiet|resume-speech|cancel-request|dismiss-result|diagnostics|destinations|select-destination PRESET_ID|status|preflight|standby-once|standby-conversation|audio-devices|select-audio-device input|output DEVICE_ID|audio-speaker-check|audio-stop-check]')
     destination_id = sys.argv[2] if mode == 'select-destination' and len(sys.argv) == 3 else None
     if mode == 'select-destination' and (not destination_id or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,31}', destination_id)):
@@ -153,7 +153,7 @@ def main():
                 # A manually started daemon may be outside systemd's control.
                 # Do not claim its microphone is off without a control acknowledgment.
                 raise RuntimeError('Stopped the systemd service; could not verify another daemon.')
-        elif mode in {'review', 'hide-text', 'show-text', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination'} | audio_modes | hold_modes:
+        elif mode in {'clear-missions', 'review', 'hide-text', 'show-text', 'mute', 'quiet', 'resume-speech', 'cancel-request', 'dismiss-result', 'diagnostics', 'destinations', 'select-destination'} | audio_modes | hold_modes:
             # In-call controls cannot start a service or reopen a microphone.
             result = request(mode)
         else:

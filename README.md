@@ -1,6 +1,55 @@
 # Omarchy OpenClaw Voice
 
-### 0.7 candidate (not a published release)
+**Talk to your OpenClaw agent from the Omarchy bar.** Speak live, review
+a local transcript or type a question. Keep working while the companion
+watches for the reply.
+
+## Start here · 0.7 candidate
+
+Already have OpenClaw? Check [requirements](#requirements) and review the
+source first. Omarchy loads plugins with your user privileges. This command
+follows **main**, not a particular marketplace snapshot or a development PR:
+
+```sh
+omarchy plugin add https://github.com/brokemac79/omarchy-openclaw-voice.git --enable
+```
+
+On a checkout containing this candidate, click the lobster with no launcher
+installed, or right-click → **Set up or update companion**. Preview, apply,
+then start separately. The wizard **does not** install system packages,
+download models, approve pairing or enable login startup. See the
+[setup guide](docs/SETUP.md) or [manual install](#install).
+
+## Try it
+
+- **“What does this paragraph mean?”** Open **Ask OpenClaw** or finish local
+  dictation, then append a [selection or OCR excerpt](docs/CONTEXT.md) from
+  a supported document. Edit or discard the preview. **Send** shares text
+  with your selected agent. No automatic capture; terminals and browsers
+  are excluded. Paste a reviewed excerpt yourself for other apps.
+- **“Review the failing tests and suggest a fix.”** Send a reviewed draft,
+  close the editor and look for a [Mission](docs/MISSIONS.md) in the bar
+  controls. A reply is not proof of completion. Approvals stay in OpenClaw.
+- **“What's on my schedule?”** Choose **Draft briefing** or **Spoken briefing**,
+  edit the request and press Send. The spoken version uses local Piper; keep
+  the panel open. Data access depends on the agent's integrations.
+
+Right-click opens **Command Centre**. Search actions and configured
+[destinations](docs/DESTINATIONS.md). Standard, Text first and Local first
+change the suggested shortcut for this panel session, not security policy,
+the ordinary left click or where messages go. In Dictate & Review, an exact
+“Switch to Work laptop” matching a unique, ready preset offers to discard
+the draft and find that target. Click the switch action to confirm. The
+target is a session's configured execution context, not proof of execution.
+
+| Mode | What leaves the desktop? |
+| --- | --- |
+| GPT Live | Streaming voice goes to the configured service |
+| Type or Dictate & Review | Only the text you send goes to the agent |
+| Local Voice Assistant | Same submitted text; local spoken reply |
+| [Local model](docs/OFFLINE.md), experimental | The draft stays local; no agent tools. Companion still requires a connected Gateway |
+
+### Controls and prerequisites
 
 Right-click for Hold, **Start Talk · 2 min** (immediate remote conversation),
 or **Arm local standby** (configured detector only). The two new actions
@@ -235,7 +284,7 @@ to an exact commit; the ordinary add/update commands follow repository HEAD.
 Review the chosen commit before setup. The root manifest includes the complete
 UI; no sibling plugin folders are needed.
 
-Install the companion separately from that same reviewed checkout, inside your
+As an alternative to the wizard, install the companion from that same reviewed checkout inside your
 Linux graphical session. First install missing dependencies through Omarchy,
 using `omarchy pkg add python-gobject gst-plugins-base gst-plugins-good
 gst-plugins-bad libnice`. The Python script never installs packages.

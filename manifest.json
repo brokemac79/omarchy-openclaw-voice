@@ -4,7 +4,7 @@
   "name": "OpenClaw Voice",
   "version": "0.7.0",
   "author": "brokemac79; interface by omarchy-voice contributors",
-  "description": "Bar microphone control, voice status and speech bubbles for an explicitly installed OpenClaw Voice companion.",
+  "description": "Talk to your OpenClaw agent, dictate locally, review document context and track chat replies from the Omarchy bar. Companion setup required.",
   "kinds": [
     "bar-widget"
   ],

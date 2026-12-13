@@ -43,3 +43,32 @@ test('named options select their own config and SDK over ambient defaults', asyn
     await assert.rejects(loadConfig({ home: root, env: { OPENCLAW_VOICE_INSTANCE: '../bad' } }), /instance/i);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+import { dailyReminder } from '../src/briefing.mjs';
+
+test('briefing reminder requires opt-in, time and unlocked eligibility, once per day', () => {
+  const now = new Date(2026, 1, 1, 8, 15);
+  let calls = 0;
+  const notify = () => { calls++; };
+  for (const invalid of [null, '8:15', '24:00', '08:14']) dailyReminder(invalid, notify)(true, now);
+  const tick = dailyReminder('08:15', notify);
+  tick(false, now);
+  assert.equal(calls, 0);
+  tick(true, now); tick(true, now);
+  assert.equal(calls, 1);
+  now.setDate(2); tick(true, now);
+  assert.equal(calls, 2);
+});
+
+test('destination suggestions need a unique ready full label and exact command', async () => {
+  const qml = vm.createContext({});
+  vm.runInContext(await readFile(new URL('../Instance.js', import.meta.url), 'utf8'), qml);
+  const row = {label:'Work laptop', state:'ready'};
+  const phrase = 'Switch to work laptop.';
+  assert.equal(qml.switchSuggestion(phrase, [row]), row);
+  for (const choices of [[], [row,row], [{...row,state:'stale'}]]) {
+    assert.equal(qml.switchSuggestion(phrase, choices), null);
+  }
+  assert.equal(qml.switchSuggestion('please ' + phrase, [row]), null);
+  assert.equal(qml.switchSuggestion(phrase + ' then restart', [row]), null);
+});

@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='voice-bar-qml-') as directory, tempfile
     for module in ('Commons', 'Ui', 'services'):
         (root / module).symlink_to(Path('/usr/share/omarchy/shell') / module, target_is_directory=True)
     (root / 'plugin').mkdir()
-    for filename in ('VoiceIndicator.qml', 'VoiceControls.qml', 'AudioPanel.qml', 'HoldPanel.qml',
+    for filename in ('VoiceIndicator.qml', 'VoiceControls.qml', 'SetupWizard.qml', 'VoiceButton.qml', 'AudioPanel.qml', 'HoldPanel.qml',
                      'AnswerPanel.qml', 'AnswerText.js', 'DestinationPicker.qml', 'ActionCards.qml',
                      'VoiceOrb.qml', 'TranscriptBubble.qml', 'Instance.js', 'openclaw-voice.svg'):
         shutil.copyfile(source / filename, root / 'plugin' / filename)
